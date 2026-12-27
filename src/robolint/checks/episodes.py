@@ -38,9 +38,10 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
         elif len(lengths) >= 5 and n < cfg.short_ratio * median:
             yield Finding(
                 "EPISODE_SHORT",
-                W,
+                I,
                 f"{n} frames, under {cfg.short_ratio:.0%} of the median ({median:.0f}): possibly truncated",
                 ep.index,
+                scored_as=W,
             )
         if len(lengths) >= 5 and n > cfg.long_ratio * median and n - median > 5 * fps:
             yield Finding(

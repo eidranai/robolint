@@ -9,7 +9,7 @@ from robolint.cli import main
 
 from .synth import make_dataset
 
-ADVICE = {"ACTION_SPIKE", "IDLE_PADDING", "JOINT_AT_LIMIT", "GRIPPER_NEVER_ACTUATES"}
+ADVICE = {"ACTION_SPIKE", "EPISODE_SHORT", "IDLE_PADDING", "JOINT_AT_LIMIT", "GRIPPER_NEVER_ACTUATES"}
 
 
 def codes(result, episode=None):

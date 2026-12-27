@@ -165,6 +165,15 @@ def _positions(ds: Dataset, pos: int, pairs, names: list[str], fps: float) -> It
                     if at:
                         b, q = max(at, key=lambda r: r[1] - r[0])
                         pinned.append((names[i], b, q - b))
+    if far and len(out) >= max(3, 0.4 * len(pairs)):
+        yield Finding(
+            "ROBOT_MISMATCH",
+            W,
+            f"{len(out)} of {len(pairs)} joints ({_list(out)}) go past their limits: probably another robot than the one "
+            "in the robot file, or another unit, order or zero of the joints",
+            ep,
+            {"joints": out},
+        )
     if out:
         yield Finding(
             "POSITION_LIMIT",

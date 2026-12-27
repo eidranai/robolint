@@ -99,7 +99,7 @@
 
 ### Changed
 - **Training advice is no longer called a warning.** `IDLE_PADDING`, `ACTION_SPIKE`, `GRIPPER_NEVER_ACTUATES`,
-  `JOINT_AT_LIMIT`, `TASK_EMPTY`, `TASKS_MISSING` and `EPISODE_TASK_EMPTY` are now info: they say how useful a
+  `JOINT_AT_LIMIT`, `EPISODE_SHORT`, `TASK_EMPTY`, `TASKS_MISSING` and `EPISODE_TASK_EMPTY` are now info: they say how useful a
   recording is, not that something is wrong with it. They cost the same score as before and still count for
   `--exclude-level warning` (`scored_as` in the JSON).
 - **A damaged data file is a finding, not a crash** (`DATA_FILE_UNREADABLE`, an error). The files that can be

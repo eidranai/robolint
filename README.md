@@ -162,7 +162,7 @@ acting on, but no fault. Advice that costs score says so in `scored_as`.
 | `problem` | What it means | Codes |
 |---|---|---|
 | `missing_values` | a value is missing or not a number | `NONFINITE_VALUES`, `TIMESTAMP_NONFINITE`, `DATA_COLUMN_INVALID` (empty rows) |
-| `lost_rows` | rows or time are missing | `DROPPED_FRAMES`, `FRAME_INDEX_GAP`, `FRAME_INDEX_OFFSET`, `EPISODE_LENGTH_MISMATCH`, `FRAME_COUNT_MISMATCH`, `EPISODE_COUNT_MISMATCH`, `EPISODE_INDEX_GAPS`, `GLOBAL_INDEX_GAPS`, `EMPTY_EPISODE`, `EPISODE_TOO_SHORT`, `EPISODE_SHORT` |
+| `lost_rows` | rows or time are missing | `DROPPED_FRAMES`, `FRAME_INDEX_GAP`, `FRAME_INDEX_OFFSET`, `EPISODE_LENGTH_MISMATCH`, `FRAME_COUNT_MISMATCH`, `EPISODE_COUNT_MISMATCH`, `EPISODE_INDEX_GAPS`, `GLOBAL_INDEX_GAPS`, `EMPTY_EPISODE`, `NO_EPISODES`, `EPISODE_TOO_SHORT` |
 | `repeated_rows` | rows are there twice | `FRAME_INDEX_DUPLICATE`, `GLOBAL_INDEX_DUPLICATES`, `REPEATED_ROWS`, `DUPLICATE_EPISODE` |
 | `clock` | the clock, the row order or the frame rate is wrong | `TIMESTAMP_NONMONOTONIC`, `TIMESTAMP_DRIFT`, `TIMESTAMP_JITTER`, `ROWS_OUT_OF_ORDER`, `FPS_MISMATCH`, `FPS_MISSING`, `NO_TIMESTAMPS`, `TIMESTAMP_OFFSET`, `STATE_LAG_OUTLIER` |
 | `still_sensor` | a sensor stands still | `STATE_FROZEN`, `JOINT_FROZEN`, `JOINT_DEAD` |
@@ -177,7 +177,7 @@ acting on, but no fault. Advice that costs score says so in `scored_as`.
 | `no_motion` | nothing is commanded, or no commands were recorded | `DEAD_EPISODE`, `NO_ACTIONS` |
 | `failed_task` | the demonstration likely failed | `FAILED_GRASP`, `POLICY_OUTLIER` |
 | `video` | something is wrong with a camera | all `VIDEO_...` codes |
-| `advice` | training advice, not a fault (info) | `ACTION_SPIKE`, `IDLE_PADDING`, `GRIPPER_NEVER_ACTUATES`, `JOINT_AT_LIMIT`, `CALIBRATION_OFFSET`, `ROTATION_WRAP`, `TASK_EMPTY`, `TASK_VAGUE`, ... |
+| `advice` | training advice, not a fault (info) | `ACTION_SPIKE`, `IDLE_PADDING`, `GRIPPER_NEVER_ACTUATES`, `JOINT_AT_LIMIT`, `CALIBRATION_OFFSET`, `EPISODE_SHORT`, `ROTATION_WRAP`, `TASK_EMPTY`, `TASK_VAGUE`, ... |
 | `note` | for reference (info) | `STATE_LAG`, `VIDEO_LAG`, `LIMITS_NOT_CHECKED`, `PARTIAL_CHECK`, ... |
 
 How the sensor checks decide: a joint is only compared with its command on a robot whose joints clearly

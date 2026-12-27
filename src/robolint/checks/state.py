@@ -32,7 +32,15 @@ NOT_ANGLE = re.compile(
     r"|tcp|eef|(^|[._])ee([._]|$)|pose|odom|base|height|width|gap|imu|gyro|acc|temp|volt|mps|carriage)",
     re.I,
 )
-HAND = re.compile(r"(grip|finger|thumb|hand|claw|jaw|effector|pinch|suction)", re.I)  # meets objects: may stall or shut
+HAND = re.compile(  # meets objects: may stall or shut
+    r"(grip|finger|fingr|thumb|hand|claw|jaw|effector|pinch|suction|pinky|knuckle|polegar|dedo|(^|[._])(index|middle|ring|little)(\d|[._]|$))",
+    re.I,
+)
+# Not where a joint is, but how it moves, pushes or feels: such readings may rest, saturate and jump.
+NOT_PLACE = re.compile(
+    r"(vel|eff(ort)?($|[._\d])|torq|tau($|[._\d])|current|force|wrench|pressure|tactile|touch|temp|volt|delta|imu|gyro|acc)",
+    re.I,
+)
 # The orientation of a hand or camera in space, as angles or a rotation vector: it may be written several ways.
 TILT = re.compile(r"(^|[._])(r[xyz]|w[xyz]|roll|pitch|yaw|rot(ation)?_?[xyz])(\.pos)?$", re.I)
 JOINT_NAME = re.compile(r"(joint|shoulder|elbow|wrist|forearm|waist|hip|knee|ankle|flex|(^|[._])j\d)", re.I)
@@ -212,7 +220,7 @@ def _prepare(ds: Dataset, cfg: Config) -> _Dims | None:
         st=st,
         pair=pair,
         gripper=grip,
-        skip=~st.active | st.discrete | grip,
+        skip=~st.active | st.discrete | grip | np.array([bool(NOT_PLACE.search(n)) for n in names], bool),
         turn=_turns(names, st, tilt),
         tilt=tilt,
         a_rng=np.zeros(0) if a_st is None else a_st.rng,
@@ -416,7 +424,10 @@ def _misfits(
     # A robot that sags under gravity sits a few degrees off in every recording: only a clear shift counts there.
     # A recording that differs from the robot's own usual offset is judged more strictly.
     big = {j: max(0.10 * d.rng[j], d.turn[j] / 36.0) for j in js}
-    odd = {j: max(0.05 * d.rng[j], d.turn[j] / 80.0, 6.0 * float(np.median(np.abs(offs[j] - usual[j])))) for j in js}
+    odd = {j: max(0.05 * d.rng[j], d.turn[j] / 60.0, 6.0 * float(np.median(np.abs(offs[j] - usual[j])))) for j in js}
+    # Several joints far off in every recording: state and command simply count from different zeros here.
+    if sum(abs(usual[j]) > big[j] for j in js) >= 3:
+        big = {j: max(big[j], 2.0 * abs(usual[j])) for j in js}
     bad = [j for j in js if miss[j] > big[j] or (len(d.eps) >= 3 and abs(off[j] - usual[j]) > odd[j])]
     if not bad:
         return
