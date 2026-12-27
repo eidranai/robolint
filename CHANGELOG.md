@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.2.0 (2026-12-27)
 
 ### Added
 - **Robot limits.** `--robot FILE` holds a recording against what the robot can do: position, speed and effort

@@ -124,6 +124,12 @@ for f in result.findings:
     print(f.episode, f.severity.label, f.code, f.message)
 ```
 
+The newest version, straight from this repository:
+
+```bash
+pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint"
+```
+
 Install options: `robolint` (local datasets), `robolint[hub]` (Hub downloads), `robolint[video]` (camera checks), `robolint[ros2]` (ROS 2 bags), `robolint[all]`.
 
 ## Robot limits
