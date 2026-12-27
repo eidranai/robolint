@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +12,7 @@ from . import __version__, ros2
 from .checks import Config, all_checks
 from .dataset import Dataset, hub_blob_dirs, load_dataset, resolve_source
 from .findings import Finding, Scores, ScoreWeights, Severity, score
+from .robot import Robot, load_robot
 
 
 @dataclass
@@ -43,7 +44,7 @@ class Result:
         return sorted(rows, key=lambda r: (-int(r[1]), -r[2], r[0]))
 
     def bad_episodes(self, min_severity: Severity = Severity.ERROR) -> list[int]:
-        return sorted({f.episode for f in self.findings if f.episode is not None and f.severity >= min_severity})
+        return sorted({f.episode for f in self.findings if f.episode is not None and f.weighs >= min_severity})
 
     def to_dict(self) -> dict[str, Any]:
         ds = self.dataset
@@ -115,18 +116,25 @@ def lint(
     learned: bool = False,
     learned_threshold: float = 6.0,
     learned_top: float = 0.0,
+    robot: Robot | str | Path | None = None,
 ) -> Result:
     """Check a dataset: a LeRobot folder or Hub repo id, or ROS 2 bags (an .mcap file or a folder of
     them, one bag per episode; `state_topic` / `action_topic` pick the topics when the automatic
     choice is wrong). `fetch_videos` downloads a Hub dataset's videos without checking them (default: only
-    when `videos` is set), for exporting a complete copy. `cache_mb` caps the decoded frame data kept in memory (default 512 MB);
+    when `videos` is set), for exporting a complete copy. `robot` is what the robot can do (a Robot, or the path of a
+    JSON file or URDF): its position, speed and effort limits, units and frame rate are then checked too. `cache_mb` caps the decoded frame data kept in memory (default 512 MB);
     datasets larger than that are re-read from disk as checks need them."""
     t0 = time.perf_counter()
     cfg = config or Config()
+    if robot is not None:
+        cfg = replace(cfg, robot=robot if isinstance(robot, Robot) else load_robot(robot))
     extra: dict[str, Any] = {}
+    problems: list[tuple[str, str, dict]] = []
+    nothing = False  # no file could be read at all
     if ros2.is_ros2_source(source):
         conv = ros2.convert(source, state_topic=state_topic, action_topic=action_topic)
         root, hub_blobs = conv.root, None
+        problems, nothing = conv.problems, conv.empty
         extra["ros2"] = {
             "state_topic": conv.state_topic,
             "action_topic": conv.action_topic,
@@ -145,15 +153,20 @@ def lint(
             max_episodes=max_episodes,
         )
         hub_blobs = hub_blob_dirs(root) if from_hub else None
-    ds = load_dataset(
-        root,
-        source=str(source),
-        max_episodes=max_episodes,
-        hub_blobs=hub_blobs,
-        cache_mb=cache_mb,
-        action_keys=cfg.action_keys,
-        state_keys=cfg.state_keys,
-    )
+    if nothing:
+        info = {"codebase_version": "ros2", "source_format": "ros2"}
+        ds = Dataset(root, info, [], {}, set(), source=str(source), format="ros2")
+    else:
+        ds = load_dataset(
+            root,
+            source=str(source),
+            max_episodes=max_episodes,
+            hub_blobs=hub_blobs,
+            cache_mb=cache_mb,
+            action_keys=cfg.action_keys,
+            state_keys=cfg.state_keys,
+        )
+    ds.load_errors.extend(problems)
     from .checks.signals import configured_grippers
 
     configured_grippers(ds, cfg)  # an unknown gripper name or index stops here, before any check
@@ -165,7 +178,7 @@ def lint(
 
         errs = {f.episode for f in findings if f.episode is not None and f.severity >= Severity.ERROR}
         findings.extend(learned_check.check(ds, errs, learned_threshold, learned_top))
-    findings.sort(key=lambda f: (f.episode if f.episode is not None else -1, -int(f.severity), f.code))
+    findings.sort(key=lambda f: (f.episode if f.episode is not None else -1, -int(f.weighs), f.code))
     scores = score(findings, [ep.index for ep in ds.episodes], cfg.score_weights)
     return Result(
         source=str(source),

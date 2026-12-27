@@ -185,3 +185,86 @@ def test_check_command_names_bags(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "episode 2 = take_02" in out
     assert "state from /joint_states" in out
+
+
+def write_states(path, *, names=JOINTS, n=120, change=None, velocity=True):
+    """A bag with nothing but /joint_states: positions, speeds and efforts."""
+    t = np.arange(n) / FPS
+    pos = np.column_stack([20 * np.sin(2 * np.pi * (0.2 + 0.05 * j) * t + j) for j in range(len(names))])
+    vel, eff = np.gradient(pos, axis=0) * FPS, 0.1 * pos
+    stamps = (1_700_000_000 + t) * 1e9
+    if change is not None:
+        change(pos, vel, eff, stamps)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as f:
+        w = Writer(f)
+        js = w.register_msgdef("sensor_msgs/msg/JointState", JOINT_STATE)
+        for i in range(n):
+            ns, log = int(stamps[i]), int((1_700_000_000 + t[i]) * 1e9)
+            w.write_message(
+                "/joint_states",
+                js,
+                {
+                    "header": {"stamp": {"sec": ns // 10**9, "nanosec": ns % 10**9}, "frame_id": ""},
+                    "name": list(names),
+                    "position": pos[i].tolist(),
+                    "velocity": vel[i].tolist() if velocity else [],
+                    "effort": eff[i].tolist() if velocity else [],
+                },
+                log_time=log,
+                publish_time=log,
+            )
+        w.finish()
+
+
+def loud(root):
+    r = lint(root)
+    return r, [(f.code, f.episode) for f in r.findings if f.severity >= Severity.WARNING]
+
+
+def test_a_log_of_joint_states_alone_is_a_sound_recording(tmp_path):
+    for i in range(3):
+        write_states(tmp_path / "bags" / f"{i}.mcap")
+    r, got = loud(tmp_path / "bags")
+    assert [c for c in got if c[0] != "DUPLICATE_EPISODE"] == []
+    assert any(f.code == "NO_ACTIONS" and f.severity == Severity.INFO for f in r.findings)
+    assert {"observation.velocity", "observation.effort"} <= r.dataset.data_columns
+    assert np.allclose(r.dataset.episodes[0].frames["observation.effort"][0], np.sin(np.arange(6)) * 2, atol=1e-4)
+
+
+def test_a_damaged_bag_is_a_finding_and_the_others_are_still_checked(tmp_path):
+    for i in range(3):
+        write_states(tmp_path / "bags" / f"{i}.mcap")
+    cut = tmp_path / "bags" / "1.mcap"
+    cut.write_bytes(cut.read_bytes()[:2000])
+    r, got = loud(tmp_path / "bags")
+    assert ("DATA_FILE_UNREADABLE", None) in got and len(r.dataset.episodes) == 2
+    assert ("DATA_FILE_UNREADABLE", None) in loud(tmp_path / "bags")[1]  # also when read from the cache
+    r, got = loud(cut)  # nothing else to read
+    assert got[0] == ("DATA_FILE_UNREADABLE", None) and r.scores.dataset_score == 0
+
+
+def test_a_bag_from_another_robot_is_a_finding(tmp_path):
+    for i in range(3):
+        write_states(tmp_path / "bags" / f"{i}.mcap", names=JOINTS if i != 1 else JOINTS[:-1])
+    r, got = loud(tmp_path / "bags")
+    assert ("ROBOT_MISMATCH", None) in got
+    assert "lacks gripper" in next(f.message for f in r.findings if f.code == "ROBOT_MISMATCH")
+
+
+def test_missing_numbers_and_stamps_that_go_back_are_kept_as_recorded(tmp_path):
+    def change(pos, vel, eff, stamps):
+        pos[40, 2] = np.nan
+        stamps[70:] -= 5 / FPS * 1e9
+
+    write_states(tmp_path / "a.mcap", change=change)
+    _, got = loud(tmp_path / "a.mcap")
+    assert ("NONFINITE_VALUES", 0) in got and ("TIMESTAMP_NONMONOTONIC", 0) in got
+
+
+def test_stored_speeds_in_a_bag_are_checked(tmp_path):
+    def change(pos, vel, eff, stamps):
+        vel *= np.pi / 180
+
+    write_states(tmp_path / "a.mcap", change=change)
+    assert ("SPEED_MISMATCH", None) in loud(tmp_path / "a.mcap")[1]

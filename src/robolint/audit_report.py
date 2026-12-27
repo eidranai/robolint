@@ -52,7 +52,7 @@ def impact(r: Result) -> Impact:
     drop_frames = sum(lengths.get(e, 0) for e in drop)
     trim: dict[int, int] = {}
     for f in r.findings:
-        if f.code != "IDLE_PADDING" or f.severity < Severity.WARNING or f.episode is None or f.episode in dropped:
+        if f.code != "IDLE_PADDING" or f.weighs < Severity.WARNING or f.episode is None or f.episode in dropped:
             continue
         n = int(f.details.get("lead_frames", 0) or 0) + int(f.details.get("tail_frames", 0) or 0)
         if n > 0:
@@ -63,7 +63,7 @@ def impact(r: Result) -> Impact:
             for f in r.findings
             if f.episode is not None
             and f.episode not in dropped
-            and f.severity == Severity.WARNING
+            and f.weighs == Severity.WARNING
             and f.code != "IDLE_PADDING"
         }
     )
@@ -238,7 +238,7 @@ def write_audit_report(
             {
                 f.code
                 for f in r.findings
-                if f.episode in set(imp.review_episodes) and f.severity == Severity.WARNING and f.code != "IDLE_PADDING"
+                if f.episode in set(imp.review_episodes) and f.weighs == Severity.WARNING and f.code != "IDLE_PADDING"
             }
         )
         p.append(
@@ -276,7 +276,7 @@ def write_audit_report(
     if flagged:
         p.append("<h2>Worst episodes</h2><table><tr><th>Episode</th><th>Score</th><th>Main finding</th></tr>")
         for s, ep in flagged[:max_episodes_listed]:
-            fs = sorted(r.episode_findings(ep), key=lambda f: -int(f.severity))
+            fs = sorted(r.episode_findings(ep), key=lambda f: -int(f.weighs))
             more = f" <span class='muted'>(+{len(fs) - 1} more)</span>" if len(fs) > 1 else ""
             p.append(f"<tr><td>{ep}</td><td>{s:.0f}</td><td>{e(fs[0].message) if fs else ''}{more}</td></tr>")
         p.append("</table>")

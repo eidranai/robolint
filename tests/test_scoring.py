@@ -74,12 +74,12 @@ def test_weights_can_be_changed():
 
 
 def test_weights_reach_the_result_and_the_cli(tmp_path):
-    root = make_dataset(tmp_path / "ds", n_eps=10, faults={2: ["spike"]})
+    root = make_dataset(tmp_path / "ds", n_eps=10, faults={2: ["gripper_still"]})
     base = lint(root)
     assert base.scores.episode_scores[2] == 85.0
-    r = lint(root, config=Config(score_weights=ScoreWeights().with_overrides({"ACTION_SPIKE": 0.4})))
+    r = lint(root, config=Config(score_weights=ScoreWeights().with_overrides({"GRIPPER_NEVER_ACTUATES": 0.4})))
     assert r.scores.episode_scores[2] == 60.0
-    assert r.to_dict()["score_weights"]["codes"]["ACTION_SPIKE"] == 0.4
+    assert r.to_dict()["score_weights"]["codes"]["GRIPPER_NEVER_ACTUATES"] == 0.4
     out = tmp_path / "r.json"
     assert main(["check", str(root), "--weight", "warning=0.4", "--json", str(out), "--no-color"]) == 0
     d = json.loads(out.read_text())

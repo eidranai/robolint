@@ -394,6 +394,9 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             "joints": pj.names,
         },
     )
+    # One or two odd recordings are out of step. When it is every fifth or more, the delay just varies.
+    if len(summary.outliers) > 0.2 * summary.episodes:
+        return
     for o in summary.outliers:
         off = o.estimate.lag - typical
         side = "later" if off > 0 else "earlier"

@@ -390,12 +390,13 @@ def _plan(
                 dtypes.append(p.dtypes[name])
                 continue
             why = "is missing" if aw is None else f"has width {aw} instead of {w}"
+            kind = "damaged_file" if aw is None else "does_not_fit"
             rel = files[p.fid].rel
             errors.append(
                 (
                     "DATA_COLUMN_INVALID",
                     f"column '{name}' {why} in {rel}; its {p.rows} rows were treated as missing",
-                    {"column": name, "file": rel, "rows": p.rows},
+                    {"column": name, "file": rel, "rows": p.rows, "problem": kind},
                 )
             )
             dtypes.append(np.dtype(np.float32))
@@ -486,24 +487,33 @@ def _scan(
                     )
             n = pf.metadata.num_rows
         except Exception as e:
-            raise DatasetError(f"unreadable parquet file {rel}: {e}") from e
+            errors.append(_unreadable(rel, e))
+            continue
         fid = len(files)
         widths: dict[str, int] = {}
         dtypes: dict[str, np.dtype] = {}
         ep: np.ndarray | None = None
+        broken = False
         for name in wanted:
             # One column at a time: decoding a whole file at once can take several times its size.
             try:
                 col = pf.read(columns=[name]).column(0)
             except Exception as e:
-                raise DatasetError(f"unreadable parquet file {rel}: {e}") from e
+                errors.append(_unreadable(rel, e))
+                broken = True
+                break
             arr, problem = _column_to_numpy(col)
             del col
             if arr is None:
                 continue
             if problem:
+                kind = "does_not_fit" if "width" in problem else "missing_values"
                 errors.append(
-                    ("DATA_COLUMN_INVALID", f"column '{name}' in {rel}: {problem}", {"column": name, "file": rel})
+                    (
+                        "DATA_COLUMN_INVALID",
+                        f"column '{name}' in {rel}: {problem}",
+                        {"column": name, "file": rel, "problem": kind},
+                    )
                 )
             widths[name] = 0 if arr.ndim == 1 else arr.shape[1]
             dtypes[name] = arr.dtype
@@ -513,6 +523,8 @@ def _scan(
                 cache.put((fid, name), arr)
             del arr
         files.append(DataFile(path=f, rel=rel, widths=widths))
+        if broken:
+            continue
         if ep is None:
             errors.append(
                 (
@@ -544,10 +556,19 @@ def _scan(
             seen_eps.update(np.unique(ep).tolist())
             if len(seen_eps) > max_episodes:
                 break  # quick mode: enough files read
-    if not pieces:
+    if not pieces and not any(code == "DATA_FILE_UNREADABLE" for code, _, _ in errors):
         raise DatasetError("no readable parquet files")
     names, spec = _plan(pieces, files, errors)
     return FrameStore(files, spec, names, segments, cache), all_names, len(segments)
+
+
+def _unreadable(rel: str, e: Exception) -> tuple[str, str, dict]:
+    why = " ".join(str(e).split())[:200]
+    return (
+        "DATA_FILE_UNREADABLE",
+        f"{rel} is damaged or incomplete and could not be read: {why}",
+        {"file": rel},
+    )
 
 
 def _is_numeric(t: pa.DataType) -> bool:
@@ -746,7 +767,7 @@ def load_dataset(
     load_errors: list[tuple[str, str, dict]] = []
     cache = ColumnCache(int((DEFAULT_CACHE_MB if cache_mb is None else cache_mb) * 1024 * 1024))
     store, all_columns, n_found = _scan(root, max_episodes, hub_blobs, load_errors, cache)
-    if "episode_index" not in store.spec:
+    if "episode_index" not in store.spec and store.segments:
         raise DatasetError("data has no episode_index column")
 
     features = info.get("features") if isinstance(info.get("features"), dict) else {}

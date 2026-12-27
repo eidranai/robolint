@@ -38,9 +38,10 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
         elif len(lengths) >= 5 and n < cfg.short_ratio * median:
             yield Finding(
                 "EPISODE_SHORT",
-                W,
+                I,
                 f"{n} frames, under {cfg.short_ratio:.0%} of the median ({median:.0f}): possibly truncated",
                 ep.index,
+                scored_as=W,
             )
         if len(lengths) >= 5 and n > cfg.long_ratio * median and n - median > 5 * fps:
             yield Finding(
@@ -58,7 +59,7 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
                     "TASK_INDEX_UNKNOWN", E, f"task_index values {unknown[:5]} have no task description", ep.index
                 )
         if ep.tasks and not any(t.strip() for t in ep.tasks):
-            yield Finding("EPISODE_TASK_EMPTY", W, "episode's task description is empty", ep.index)
+            yield Finding("EPISODE_TASK_EMPTY", I, "episode's task description is empty", ep.index, scored_as=W)
 
     yield from _duplicates(ds, cfg)
 
@@ -72,7 +73,11 @@ def _signature(a: np.ndarray, lo: np.ndarray, rng: np.ndarray) -> np.ndarray:
 
 
 def _duplicates(ds: Dataset, cfg: Config) -> Iterator[Finding]:
-    st = dataset_stats(ds, "action", cfg)
+    key = "action"
+    st = dataset_stats(ds, key, cfg)
+    if st is None:  # a robot's log without commands: compare what was measured
+        key = "observation.state"
+        st = dataset_stats(ds, key, cfg)
     if st is None:
         return
     act = st.active
@@ -81,7 +86,7 @@ def _duplicates(ds: Dataset, cfg: Config) -> Iterator[Finding]:
     rng = np.where(act, st.rng, 1.0)
     eps, sigs, lens = [], [], []
     for ep in ds.episodes:
-        a = ep.frames.get("action")
+        a = ep.frames.get(key)
         if a is None or ep.length < 4:
             continue
         a2 = a.reshape(-1, 1) if a.ndim == 1 else a
@@ -119,7 +124,7 @@ def _duplicates(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             yield Finding(
                 "DUPLICATE_EPISODE",
                 W,
-                f"actions are nearly identical to episode {eps[i]}: a duplicated recording, or a scripted demo "
+                f"{'actions' if key == 'action' else 'readings'} are nearly identical to episode {eps[i]}: a duplicated recording, or a scripted demo "
                 "repeated with the same setup",
                 eps[j],
                 {"duplicate_of": eps[i], "mean_abs_diff": round(float(dist[list(cand).index(j)]), 5)},

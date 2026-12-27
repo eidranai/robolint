@@ -142,7 +142,8 @@ def test_shuffled_rows_split_across_files_load_like_sorted_data(tmp_path):
         want = np.stack(original.column("action").take(pa.array(rows)).to_pylist()).astype(np.float32)
         assert np.array_equal(ep.frames["action"], want)
         assert np.array_equal(ep.frames["frame_index"], np.arange(len(rows)))
-    assert not [f for f in lint(root).findings if f.severity.label != "info"]
+    told = [f for f in lint(root).findings if f.severity.label != "info"]
+    assert {f.code for f in told} == {"ROWS_OUT_OF_ORDER"} and len(told) == len(ds.episodes)
 
 
 def test_frames_are_read_only_and_behave_like_a_dict(tmp_path):

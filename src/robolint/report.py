@@ -41,6 +41,10 @@ HELP: dict[str, str] = {
     "VIDEO_BLANK": "Camera shows a uniform image.",
     "VIDEO_FROZEN": "Camera image never changes while the robot moves: stale or frozen feed.",
     "VIDEO_UNREADABLE": "Video cannot be decoded.",
+    "VIDEO_DROPPED_FRAMES": "The camera lost frames mid-episode. Loaders that fetch frames by time fail or return the wrong image there.",
+    "VIDEO_DUPLICATE_FRAMES": "Frames share a timestamp: the camera stream stalled or was merged badly.",
+    "VIDEO_TIMESTAMPS_UNORDERED": "Frame timestamps go backwards inside the video file. Re-encode it.",
+    "VIDEO_FREEZE": "The image stands still for a stretch while the joints this camera sees keep moving.",
     "VIDEO_FPS_MISMATCH": "Camera frame rate differs from the dataset fps.",
     "VIDEO_ACTION_OFFSET": "This camera shows motion noticeably earlier or later relative to the commanded actions than in other episodes: video and actions are likely out of sync. Re-align or drop the episode.",
     "VIDEO_LAG": "How long after a motion is commanded this camera typically shows it, across the dataset. For reference, not a problem.",
@@ -76,13 +80,30 @@ HELP: dict[str, str] = {
     "DATA_FILE_SKIPPED": "A data file (or some of its rows) could not be checked. The score covers only the rest of the dataset.",
     "LOADER_WARNING": "The loader had to skip or ignore part of the data.",
     "TIMING_UNVERIFIED": "This format has no per-frame timestamps, so dropped frames and jitter cannot be checked.",
-    "JOINT_LIMIT_VIOLATION": "Values leave the joint limits set in your robot config: unreachable commands or a calibration/units problem.",
-    "VELOCITY_LIMIT_EXCEEDED": "A joint moves faster than the limit in your robot config: a glitch, or a limit set too low.",
-    "FPS_UNEXPECTED": "The dataset's fps differs from the rate this robot records at.",
-    "REQUIRED_FEATURE_MISSING": "A feature your robot config requires is missing.",
-    "ROBOT_TYPE_MISMATCH": "The dataset declares a different robot than the config is for.",
-    "CONFIG_UNKNOWN_FEATURE": "The config sets limits for a feature the dataset does not have.",
-    "CONFIG_UNKNOWN_DIMENSION": "The config sets limits for a dimension name the dataset does not declare.",
+    "ROWS_OUT_OF_ORDER": "Rows are not stored in time order. Sort them by frame_index before training.",
+    "REPEATED_ROWS": "A stretch of readings appears twice in a row: the sensor stream stalled and old values were written again.",
+    "SENSOR_DROPOUT": "A reading falls to exactly 0 between normal values: a lost message or a loose cable. Repair or trim it.",
+    "STATE_JUMP": "A measured position moves farther in one frame than the joint can: a sensor glitch, lost rows, or a splice.",
+    "JOINT_FROZEN": "A joint's reading stops changing while the robot moves on: a stalled encoder or bus.",
+    "JOINT_DEAD": "A joint's reading never changes although it is commanded to move: its sensor is not recorded.",
+    "ANGLE_WRAP": "An angle jumps by a full turn. Unwrap it, or the policy sees a jump that never happened.",
+    "ROTATION_WRAP": "The same rotation written another way: opposite sign, or a full turn away. Keep one form, or it looks like a jump to a network.",
+    "JOINT_SIGN_FLIPPED": "One joint moves the opposite way to its command: a sign is wrong in the recording or the driver.",
+    "JOINTS_SWAPPED": "Two joints follow each other's commands: their columns or names are swapped.",
+    "JOINT_OFFSET": "One joint reads a constant distance away from its command: its zero is off. Recalibrate it.",
+    "UNIT_MISMATCH": "Values are in another unit than the rest of the data or the robot file: usually degrees against radians.",
+    "ROBOT_MISMATCH": "This recording does not fit the others: another robot, or another order, sign or zero of the joints.",
+    "NOT_JOINT_ANGLES": "Columns named as joints hold a direction or a rotation in space.",
+    "SPEED_MISMATCH": "The stored joint speeds do not match how the stored positions move.",
+    "STATE_COPIES_ACTION": "The state is the command itself, so it says nothing about what the robot did. Fine if the actions were made from the measured positions.",
+    "POSITION_LIMIT": "A joint goes past the position limit in the robot file.",
+    "POSITION_LIMIT_REACHED": "A joint stays exactly at its position limit: pressed against its stop, or a clipped reading.",
+    "SPEED_LIMIT": "A joint moves faster than the robot file allows: a glitch, lost rows, or a limit set too low.",
+    "EFFORT_LIMIT": "A motor needs more than the effort limit in the robot file.",
+    "FPS_MISMATCH": "The dataset's frame rate is not the one in the robot file.",
+    "ROBOT_FILE_MISMATCH": "The robot file names joints the recording does not have.",
+    "LIMITS_NOT_CHECKED": "The robot file has no limits for these joints, so they were not judged.",
+    "DATA_FILE_UNREADABLE": "A data file is damaged or cut off. Restore it; the score covers only the files that could be read.",
     "VIDEO_SKIPPED": "Video checks need PyAV installed.",
 }
 
@@ -121,7 +142,7 @@ def write_text(
         w(f"  grade capped: {sc.grade_cap}\n")
     w(
         f"  clean episodes {sc.clean_episodes} ({_pct(sc.clean_episodes, n_eps)}) · "
-        f"with warnings {sc.episodes_with_warnings} ({_pct(sc.episodes_with_warnings, n_eps)}) · "
+        f"with warnings or advice {sc.episodes_with_warnings} ({_pct(sc.episodes_with_warnings, n_eps)}) · "
         f"with errors {sc.episodes_with_errors} ({_pct(sc.episodes_with_errors, n_eps)})\n"
     )
     for key, parts in ds.key_sources.items():
@@ -152,7 +173,7 @@ def write_text(
     if worst:
         w(c("\n  Lowest-scoring episodes\n", _BOLD))
         for s, ep in worst:
-            fs = sorted(r.episode_findings(ep), key=lambda f: -int(f.severity))
+            fs = sorted(r.episode_findings(ep), key=lambda f: -int(f.weighs))
             w(f"  episode {ep:<6} score {s:>5.0f}  {fs[0].message if fs else ''}")
             w(f"  (+{len(fs) - 1} more)\n" if len(fs) > 1 else "\n")
     bad = r.bad_episodes()
@@ -244,7 +265,7 @@ def write_html(r: Result, path: Path) -> None:
         for ep, s in flagged[:500]:
             items = "<br>".join(
                 f"<span class='{f.severity.label}'>{f.severity.label}</span> {e(f.message)}"
-                for f in sorted(r.episode_findings(ep), key=lambda f: -int(f.severity))
+                for f in sorted(r.episode_findings(ep), key=lambda f: -int(f.weighs))
             )
             parts.append(f"<tr><td>{ep}</td><td>{s:.0f}</td><td>{items}</td></tr>")
         parts.append("</table></div>")

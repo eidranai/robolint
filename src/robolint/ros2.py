@@ -29,7 +29,7 @@ import pyarrow.parquet as pq
 
 from .dataset import DatasetError
 
-CONVERTER_VERSION = 1
+CONVERTER_VERSION = 2
 ACTION_HINT = re.compile(r"(command|cmd|action|leader|target|goal|joy|teleop|setpoint|desired)", re.I)
 IMAGE_TYPES = {"sensor_msgs/msg/Image", "sensor_msgs/msg/CompressedImage"}
 
@@ -104,6 +104,8 @@ class Conversion:
     action_topic: str | None
     camera_topics: list[str]
     warnings: list[str] = field(default_factory=list)
+    problems: list[tuple[str, str, dict]] = field(default_factory=list)  # findings: (code, message, details)
+    empty: bool = False  # nothing could be read, so no dataset was written
 
 
 def _readers():
@@ -146,18 +148,24 @@ def _split_order(f: Path) -> tuple[int, str]:
     return (int(m.group(1)) if m else -1, f.name)
 
 
-def list_topics(files: Iterable[Path]) -> dict[str, Topic]:
+def list_topics(files: Iterable[Path], broken: dict[Path, str] | None = None) -> dict[str, Topic]:
+    """The topics in `files`. Damaged files raise DatasetError, or are noted in `broken` when it is given."""
     make_reader, _ = _readers()
     topics: dict[str, Topic] = {}
     for f in files:
         with open(f, "rb") as fh:
-            reader = make_reader(fh)
+            why = None
             try:
-                summary = reader.get_summary()
+                summary = make_reader(fh).get_summary()
+                if summary is None:
+                    why = "it has no summary section (was the recording stopped cleanly?)"
             except Exception as e:
-                raise DatasetError(f"unreadable MCAP file {f.name}: {e}") from e
+                summary, why = None, " ".join(str(e).split())[:200] or type(e).__name__
             if summary is None:
-                raise DatasetError(f"{f.name} has no summary section (was the recording stopped cleanly?)")
+                if broken is None:
+                    raise DatasetError(f"unreadable MCAP file {f.name}: {why}")
+                broken[f] = str(why)
+                continue
             counts = summary.statistics.channel_message_counts if summary.statistics else {}
             for cid, ch in summary.channels.items():
                 sch = summary.schemas.get(ch.schema_id)
@@ -232,29 +240,33 @@ class _Series:
             self.rows.append(values)
 
     def matrix(self) -> tuple[np.ndarray, np.ndarray, list[str]]:
-        order = np.argsort(np.asarray(self.t, dtype=np.int64), kind="stable")
-        t = np.asarray(self.t, dtype=np.int64)[order]
+        """(time stamps, values, names), in the order the messages were recorded. Stamps that go back stay
+        as they are, for the timing check to report."""
+        t = np.asarray(self.t, dtype=np.int64)
         width = len(self.names) or max((len(r) for r in self.rows if isinstance(r, list)), default=0)
         out = np.full((len(self.rows), width), np.nan)
-        for i, j in enumerate(order):
-            r = self.rows[j]
+        given = np.zeros((len(self.rows), width), bool)
+        for i, r in enumerate(self.rows):
             if isinstance(r, dict):
                 for k, n in enumerate(self.names):
                     if n in r:
-                        out[i, k] = r[n]
+                        out[i, k], given[i, k] = r[n], True
             else:
-                out[i, : min(width, len(r))] = r[:width]
-        # joints missing from a partial message keep their last value
+                m = min(width, len(r))
+                out[i, :m], given[i, :m] = r[:m], True
+        # A joint missing from a partial message keeps its last value; a value sent as NaN stays NaN.
         for k in range(width):
-            col = out[:, k]
-            ok = ~np.isnan(col)
+            ok = given[:, k]
             if ok.any() and not ok.all():
-                idx = np.where(ok, np.arange(len(col)), 0)
+                idx = np.where(ok, np.arange(len(ok)), 0)
                 np.maximum.accumulate(idx, out=idx)
                 first = int(np.argmax(ok))
-                col[:] = np.where(np.arange(len(col)) < first, col[first], col[idx])
+                out[:, k] = np.where(np.arange(len(ok)) < first, out[first, k], out[idx, k])
         names = self.names or [f"{i}" for i in range(width)]
         return t, out, names
+
+
+EXTRA = {"observation.velocity": "velocity", "observation.effort": "effort"}  # further JointState fields
 
 
 def _read_bag(bag: Bag, state_topic: str, action_topic: str | None, schemas: dict[str, str]):
@@ -262,16 +274,52 @@ def _read_bag(bag: Bag, state_topic: str, action_topic: str | None, schemas: dic
     series = {state_topic: _Series()}
     if action_topic:
         series[action_topic] = _Series()
+    topics = list(series)
+    joint_state = schemas[state_topic] == "sensor_msgs/msg/JointState"
+    if joint_state:
+        series.update({k: _Series() for k in EXTRA})
     for f in bag.files:
         with open(f, "rb") as fh:
             reader = make_reader(fh, decoder_factories=[DecoderFactory()])
             try:
-                for _schema, channel, message, decoded in reader.iter_decoded_messages(topics=list(series)):
+                for _schema, channel, message, decoded in reader.iter_decoded_messages(topics=topics):
                     names, values = EXTRACT[schemas[channel.topic]](decoded)
-                    series[channel.topic].add(_stamp(decoded, message.log_time), names, values)
+                    t = _stamp(decoded, message.log_time)
+                    series[channel.topic].add(t, names, values)
+                    if joint_state and channel.topic == state_topic:
+                        for k, attr in EXTRA.items():
+                            extra = [float(x) for x in getattr(decoded, attr)]
+                            if names and len(extra) == len(names):
+                                series[k].add(t, names, extra)
             except Exception as e:
                 raise DatasetError(f"could not read {bag.name}: {e}") from e
     return {k: v.matrix() for k, v in series.items()}
+
+
+def _same_joints(
+    x: np.ndarray, have: list[str], want: list[str], topic: str, bag: str, found: list[tuple[str, str, dict]] | None
+) -> np.ndarray:
+    """The columns of `x` in the order of `want`. A bag with other joints than the first one is reported,
+    and the joints it lacks read as missing."""
+    if have == want:
+        return x
+    if sorted(have) == sorted(want) and len(set(have)) == len(have):  # the same joints in another order
+        return x[:, [have.index(n) for n in want]]
+    if found is not None:
+        lack, more = [n for n in want if n not in have], [n for n in have if n not in want]
+        parts = [f"lacks {', '.join(lack[:4])}" if lack else "", f"also has {', '.join(more[:4])}" if more else ""]
+        found.append(
+            (
+                "ROBOT_MISMATCH",
+                f"{bag}: {topic} has {len(have)} joints, the first bag {len(want)} ({'; '.join(p for p in parts if p)})",
+                {"file": bag, "missing": lack, "extra": more},
+            )
+        )
+    out = np.full((len(x), len(want)), np.nan)
+    for k, n in enumerate(want):
+        if n in have:
+            out[:, k] = x[:, have.index(n)]
+    return out
 
 
 def _cache_root(bags: list[Bag], state_topic: str | None, action_topic: str | None) -> Path:
@@ -298,21 +346,47 @@ def convert(
     bags = find_bags(source)
     if not bags:
         raise DatasetError(f"no .mcap files under {source}")
-    topics = list_topics(f for b in bags for f in b.files)
+    broken: dict[Path, str] = {}
+    topics = list_topics((f for b in bags for f in b.files), broken)
+    problems = [
+        (
+            "DATA_FILE_UNREADABLE",
+            f"{f.name} is damaged or incomplete and could not be read: {why}",
+            {"file": f.name},
+        )
+        for f, why in broken.items()
+    ]
+    bags = [b for b in bags if not any(f in broken for f in b.files)]
+    if not bags:
+        return Conversion(Path(source), [], state_topic or "", action_topic, [], [], problems, empty=True)
     st, at, notes = pick_topics(topics, state_topic, action_topic)
     cams = sorted(n for n, t in topics.items() if t.schema in IMAGE_TYPES)
     root = Path(out) if out is not None else _cache_root(bags, state_topic, action_topic)
     done = root / "meta" / ".robolint-ros2.json"
-    conv = Conversion(root=root, bags=bags, state_topic=st, action_topic=at, camera_topics=cams, warnings=notes)
+    conv = Conversion(
+        root=root, bags=bags, state_topic=st, action_topic=at, camera_topics=cams, warnings=notes, problems=problems
+    )
     if cams:
         conv.warnings.append(f"camera topics {', '.join(cams)} are listed but their images are not checked yet")
     if out is None and done.exists():
+        kept = json.loads(done.read_text(encoding="utf-8"))
+        conv.problems.extend((c, m, d) for c, m, d in kept.get("problems", []))
         return conv
+    found: list[tuple[str, str, dict]] = []  # problems inside readable bags, kept with the converted copy
     schemas = {n: t.schema for n, t in topics.items()}
 
     cols: dict[str, list] = {
         k: []
-        for k in ("observation.state", "action", "timestamp", "frame_index", "episode_index", "index", "task_index")
+        for k in (
+            "observation.state",
+            *EXTRA,
+            "action",
+            "timestamp",
+            "frame_index",
+            "episode_index",
+            "index",
+            "task_index",
+        )
     }
     ep_rows = []
     names: dict[str, list[str]] = {}
@@ -320,28 +394,36 @@ def convert(
     total = 0
     for bag in bags:
         e = len(ep_rows)
-        s = _read_bag(bag, st, at, schemas)
+        try:
+            s = _read_bag(bag, st, at, schemas)
+        except DatasetError as e:
+            found.append(("DATA_FILE_UNREADABLE", f"{e}: damaged or incomplete", {"file": bag.name}))
+            continue
         ts, state, s_names = s[st]
         if len(ts) == 0:
             conv.warnings.append(f"{bag.name} has no {st} messages and was skipped")
             continue
         names.setdefault("observation.state", s_names)
-        if state.shape[1] != len(names["observation.state"]):
-            raise DatasetError(
-                f"{bag.name}: {st} has {state.shape[1]} values per message, other bags have "
-                f"{len(names['observation.state'])}"
-            )
+        state = _same_joints(state, s_names, names["observation.state"], st, bag.name, found)
+        for k in EXTRA:
+            tx, vals, x_names = s.get(k, (np.zeros(0), np.zeros((0, 0)), []))
+            full = len(tx) == len(ts) and x_names == s_names
+            if full and (k in names or not ep_rows):
+                names.setdefault(k, names["observation.state"])
+            if k in names:
+                vals = (
+                    _same_joints(vals, x_names, names[k], st, bag.name, None) if full else np.full_like(state, np.nan)
+                )
+                cols[k].extend(vals.astype(np.float32).tolist())
         if at:
             ta, act, a_names = s[at]
             names.setdefault("action", a_names)
             if len(ta) == 0:
                 act_f = np.full((len(ts), len(names["action"])), np.nan)
             else:
-                if act.shape[1] != len(names["action"]):
-                    raise DatasetError(
-                        f"{bag.name}: {at} has {act.shape[1]} values per message, other bags have "
-                        f"{len(names['action'])}"
-                    )
+                act = _same_joints(act, a_names, names["action"], at, bag.name, found)
+                order = np.argsort(ta, kind="stable")
+                ta, act = ta[order], act[order]
                 # latest command at or before each state frame (the first one before any arrives)
                 j = np.clip(np.searchsorted(ta, ts, side="right") - 1, 0, None)
                 act_f = act[j]
@@ -369,10 +451,17 @@ def convert(
             }
         )
         total += n
+    conv.problems.extend(found)
     if not ep_rows:
+        if found:
+            conv.empty = True
+            return conv
         raise DatasetError(f"none of the bags under {source} have {st} messages")
     if not at:
         del cols["action"]
+    for k in EXTRA:
+        if k not in names:
+            del cols[k]
     if fps is None:
         period = float(np.median(periods)) if periods else 0.0
         fps = round(1.0 / period, 3) if period > 0 else 1.0
@@ -404,6 +493,7 @@ def convert(
     )
     info = {
         "codebase_version": "v3.0",
+        "source_format": "ros2",
         "robot_type": None,
         "total_episodes": len(ep_rows),
         "total_frames": total,
@@ -416,7 +506,9 @@ def convert(
     }
     (root / "meta" / "info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     done.write_text(
-        json.dumps({"state_topic": st, "action_topic": at, "bags": [b.name for b in bags]}, indent=2),
+        json.dumps(
+            {"state_topic": st, "action_topic": at, "bags": [b.name for b in bags], "problems": found}, indent=2
+        ),
         encoding="utf-8",
     )
     return conv
