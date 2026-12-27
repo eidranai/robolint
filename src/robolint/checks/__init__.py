@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from ..dataset import Dataset
 from ..findings import Finding, ScoreWeights
+from ..robot import Robot
 
 
 @dataclass
@@ -16,10 +17,12 @@ class Config:
     state_keys: tuple[str, ...] = ()  # data columns that make up the measured state
     gripper_dims: tuple[str | int, ...] = ()  # action dims that are grippers, by name or index
     state_gripper_dims: tuple[str | int, ...] = ()  # state dims that are grippers (default: as above)
+    robot: Robot | None = None  # joint names, units and limits (--robot); without it no limit is judged
     # Timing
     gap_factor: float = 1.5  # dt above this many frame periods counts as dropped frames
     jitter_ratio: float = 0.10  # std(dt) / period above this is jittery
     drift_frames: float = 2.0  # end-to-end drift tolerance, in frame periods
+    rate_tol: float = 0.0025  # and, for evenly spaced timestamps, as a fraction of the declared rate
     # Signals (fractions of each dimension's dataset-wide range)
     move_tol: float = 0.005  # change smaller than this counts as "not moving"
     dead_tol: float = 0.01  # every dimension moves less than this -> dead episode
@@ -80,9 +83,17 @@ CheckFn = Callable[[Dataset, Config], Iterable[Finding]]
 
 
 def all_checks(include_video: bool) -> list[CheckFn]:
-    from . import episodes, lag, meta, signals, timing
+    from . import episodes, lag, limits, meta, signals, state, timing
 
-    checks: list[CheckFn] = [meta.check, timing.check, signals.check, lag.check, episodes.check]
+    checks: list[CheckFn] = [
+        meta.check,
+        timing.check,
+        signals.check,
+        state.check,
+        limits.check,
+        lag.check,
+        episodes.check,
+    ]
     if include_video:
         from . import video
 

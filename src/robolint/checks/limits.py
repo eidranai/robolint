@@ -1,0 +1,261 @@
+"""The recording against what the robot can do: position, speed and effort limits, units and frame rate from
+the robot file (`--robot`). Nothing is judged without one: robolint does not guess a robot's limits."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterator
+
+import numpy as np
+
+from ..dataset import Dataset
+from ..findings import Finding, Severity
+from ..robot import Joint
+from . import Config
+from .signals import KEYS, _as2d, _names, _runs, _width
+from .state import DEG, EFFORT_KEY, _list, aligned_columns
+
+E, W, I = Severity.ERROR, Severity.WARNING, Severity.INFO
+STATE = KEYS[1]
+
+
+def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
+    robot = cfg.robot
+    if robot is None:
+        return
+    fps = ds.fps
+    if robot.fps and fps and abs(robot.fps / fps - 1.0) > 0.002:
+        yield Finding(
+            "FPS_MISMATCH",
+            E,
+            f"the robot file says {robot.fps:g} frames per second, the dataset {fps:g}",
+            details={"robot": robot.fps, "dataset": fps},
+        )
+    if not robot.joints:
+        return
+    width = _width(ds, STATE)
+    if width is None:
+        yield Finding("LIMITS_NOT_CHECKED", I, "the dataset has no measured state to hold against the robot file")
+        return
+    names = _names(ds, STATE)
+    at = robot.match(names, width)
+    lost = [j.name for j, i in zip(robot.joints, at, strict=True) if i is None]
+    pairs = [(j, i) for j, i in zip(robot.joints, at, strict=True) if i is not None]
+    if lost and (robot.unit_known or not pairs):
+        yield Finding(
+            "ROBOT_FILE_MISMATCH",
+            W,
+            f"{len(lost)} of {len(robot.joints)} joints of the robot file are not in the recording: {_list(lost)}",
+            details={"joints": lost},
+        )
+    if not pairs:
+        return
+    if not names:
+        names = [f"{STATE}[{i}]" for i in range(width)]
+    lo, hi, eps = _extremes(ds, width)
+    if not eps:
+        return
+    if not robot.unit_known:
+        pairs = _to_recorded_unit(pairs, lo, hi)
+    bare = [names[i] for j, i in pairs if j.lower is None and j.upper is None and j.max_speed is None]
+    rest = sorted(set(range(width)) - {i for _, i in pairs})
+    if bare or rest:
+        missing = bare + [names[i] for i in rest]
+        yield Finding(
+            "LIMITS_NOT_CHECKED",
+            I,
+            f"the robot file gives no limits for {_list(missing)}: not judged",
+            details={"dims": missing},
+        )
+
+    wrong = _wrong_unit(pairs, lo, hi)
+    if wrong:
+        yield Finding("UNIT_MISMATCH", E, wrong[0], details={"ratio": round(wrong[1], 6)})
+    else:
+        for pos in eps:
+            yield from _positions(ds, pos, pairs, names, fps or 30.0)
+            yield from _speeds(ds, pos, pairs, names, fps)
+    yield from _efforts(ds, eps, pairs, names)
+
+
+def _state(ds: Dataset, pos: int, width: int) -> np.ndarray | None:
+    ep = ds.episodes[pos]
+    if ep.length < 1 or STATE not in ep.frames:
+        return None
+    s = _as2d(ep.frames[STATE])
+    return s.astype(np.float64) if s.shape[1] == width else None
+
+
+def _extremes(ds: Dataset, width: int) -> tuple[np.ndarray, np.ndarray, list[int]]:
+    lo, hi, eps = np.full(width, np.inf), np.full(width, -np.inf), []
+    for pos in range(len(ds.episodes)):
+        s = _state(ds, pos, width)
+        if s is None:
+            continue
+        s = s[np.all(np.isfinite(s), axis=1)]
+        if len(s):
+            lo, hi = np.minimum(lo, s.min(axis=0)), np.maximum(hi, s.max(axis=0))
+            eps.append(pos)
+    return lo, hi, eps
+
+
+def _to_recorded_unit(pairs, lo, hi):
+    """A URDF counts in radians and metres. When the recorded angles are far too large for that, they are degrees."""
+    big = max((max(abs(lo[i]), abs(hi[i])) for j, i in pairs if j.unit == "rad"), default=0.0)
+    return [(j.scaled(DEG, "deg") if j.unit == "rad" and big > 4 * math.pi else j, i) for j, i in pairs]
+
+
+def _size(j: Joint) -> float | None:
+    v = [abs(x) for x in (j.lower, j.upper) if x is not None]
+    return max(v) if v and max(v) > 0 else None
+
+
+def _wrong_unit(pairs, lo, hi) -> tuple[str, float] | None:
+    """The whole recording is in another unit than its robot file says."""
+    rows = [(j, _size(j), max(abs(lo[i]), abs(hi[i]))) for j, i in pairs if j.is_angle and _size(j)]
+    if len(rows) < 3:
+        return None
+    ratio = np.array([v / s for _, s, v in rows])
+    unit = rows[0][0].unit
+    over, under = ratio > 6.0, ratio < 1.0 / 20.0
+    if unit == "rad" and over.mean() >= 0.5 and np.max(ratio) > 15:
+        r = float(np.median(ratio[over]))
+        return (
+            f"the robot file says radians, but the joint values are up to {np.max(ratio):.0f} times larger than its "
+            "limits allow: they are degrees",
+            r,
+        )
+    if unit == "deg" and under.mean() >= 0.8:
+        fits = ratio * DEG
+        if np.sort(fits)[-2] > 0.25 and fits.max() < 4.0:
+            return (
+                "the robot file says degrees, but no joint moves more than a few hundredths of its limits: the values "
+                "are radians",
+                float(np.median(ratio)),
+            )
+    return None
+
+
+def _positions(ds: Dataset, pos: int, pairs, names: list[str], fps: float) -> Iterator[Finding]:
+    s = _state(ds, pos, len(names))
+    if s is None:
+        return
+    ep = ds.episodes[pos].index
+    out, far, worst = [], False, ("", 0.0, 0.0, "")
+    pinned: list[tuple[str, int, int]] = []
+    for j, i in pairs:
+        x = s[:, i]
+        span = (j.upper - j.lower) if j.lower is not None and j.upper is not None else _size(j) or 1.0
+        tol = 1e-6 * max(1.0, _size(j) or 1.0) + 1e-5 * span
+        for bound, sign in ((j.upper, 1.0), (j.lower, -1.0)):
+            if bound is None:
+                continue
+            past = sign * (x - bound)
+            with np.errstate(invalid="ignore"):
+                if np.any(past > tol):
+                    m = float(np.nanmax(past))
+                    if names[i] not in out:
+                        out.append(names[i])
+                    far |= m > 0.05 * span
+                    if m / span > worst[1]:
+                        worst = (names[i], m / span, float(x[int(np.nanargmax(past))]), f"{bound:.4g}")
+                elif "grip" not in names[i].lower():
+                    at = [(b, q) for b, q in _runs(np.abs(past) <= tol) if q - b >= max(3, int(0.1 * fps))]
+                    if at:
+                        b, q = max(at, key=lambda r: r[1] - r[0])
+                        pinned.append((names[i], b, q - b))
+    if out:
+        yield Finding(
+            "POSITION_LIMIT",
+            E if far else W,
+            f"{_list(out)} {'goes' if len(out) == 1 else 'go'} past the position limit ('{worst[0]}' reaches {worst[2]:.4g}, its limit is {worst[3]})",
+            ep,
+            {"joints": out},
+        )
+    if pinned:
+        n, b, k = max(pinned, key=lambda p: p[2])
+        yield Finding(
+            "POSITION_LIMIT_REACHED",
+            W,
+            f"'{n}' stays exactly at its position limit for {k} frames from frame {b}",
+            ep,
+            {"joints": sorted({p[0] for p in pinned}), "frame": b, "frames": k},
+        )
+
+
+def _speeds(ds: Dataset, pos: int, pairs, names: list[str], fps: float | None) -> Iterator[Finding]:
+    if not fps or not any(j.max_speed for j, _ in pairs):
+        return
+    s = _state(ds, pos, len(names))
+    if s is None or len(s) < 2:
+        return
+    ep = ds.episodes[pos]
+    dt = np.full(len(s) - 1, 1.0 / fps)
+    ts = ep.frames.get("timestamp")
+    if ts is not None and len(ts) == len(s) and np.all(np.isfinite(ts)):
+        # Over a gap the joint had longer to move: never call it faster than either clock says.
+        gaps = np.diff(ts.astype(np.float64))
+        dt = np.where((gaps > dt) & (gaps < 1e4 * dt), gaps, dt)
+    v = np.abs(np.diff(s, axis=0)) / dt[:, None]
+    out, worst = [], ("", 0.0, 0.0, 0.0, 0)
+    for j, i in pairs:
+        if not j.max_speed:
+            continue
+        with np.errstate(invalid="ignore"):
+            hit = v[:, i] > j.max_speed * (1.0 + 1e-4)
+        if hit.any():
+            t = int(np.nanargmax(v[:, i]))
+            out.append(names[i])
+            if v[t, i] / j.max_speed > worst[1]:
+                worst = (names[i], v[t, i] / j.max_speed, v[t, i], j.max_speed, t + 1)
+    if out:
+        yield Finding(
+            "SPEED_LIMIT",
+            E if worst[1] > 1.5 else W,
+            f"{_list(out)} {'moves' if len(out) == 1 else 'move'} faster than the speed limit ('{worst[0]}' reaches {worst[2]:.4g} at frame {worst[4]}, its limit is {worst[3]:.4g})",
+            ep.index,
+            {"joints": out, "frame": worst[4], "times_limit": round(worst[1], 3)},
+        )
+
+
+def _efforts(ds: Dataset, eps: list[int], pairs, names: list[str]) -> Iterator[Finding]:
+    limit = {i: j.max_effort for j, i in pairs if j.max_effort}
+    if not limit:
+        return
+    for key, vi, pi in aligned_columns(ds, names, EFFORT_KEY):
+        cols = [(int(k), int(i)) for k, i in zip(vi, pi, strict=True) if int(i) in limit]
+        if not cols:
+            continue
+        peak: dict[int, dict[int, float]] = {}
+        for pos in eps:
+            f = _as2d(ds.episodes[pos].frames[key]).astype(np.float64)
+            if f.shape[1] <= max(k for k, _ in cols):
+                continue
+            with np.errstate(invalid="ignore"):
+                peak[pos] = {
+                    i: float(np.nanmax(np.abs(f[:, k]))) if np.isfinite(f[:, k]).any() else 0.0 for k, i in cols
+                }
+        if not peak:
+            continue
+        ratio = np.array([max(p[i] for p in peak.values()) / limit[i] for _, i in cols])
+        middle = float(np.median(ratio))
+        if middle > 20.0 or 0.0 < middle < 1.0 / 300.0:
+            yield Finding(
+                "UNIT_MISMATCH",
+                E,
+                f"the recorded efforts ('{key}') are {'far above' if middle > 1 else 'only a tiny part of'} what the robot "
+                f"file allows (typically {middle:.3g} times the limit): they are in another unit",
+                details={"column": key, "ratio": round(middle, 8)},
+            )
+            continue
+        for pos, p in peak.items():
+            out = [(names[i], p[i], limit[i]) for _, i in cols if p[i] > limit[i] * (1.0 + 1e-4)]
+            if out:
+                n, v, m = max(out, key=lambda o: o[1] / o[2])
+                yield Finding(
+                    "EFFORT_LIMIT",
+                    E if v > 1.5 * m else W,
+                    f"{_list([o[0] for o in out])} {'needs' if len(out) == 1 else 'need'} more than the effort limit ('{n}' reaches {v:.4g}, its limit is {m:.4g})",
+                    ds.episodes[pos].index,
+                    {"joints": [o[0] for o in out], "column": key},
+                )

@@ -152,7 +152,7 @@ def write_text(
     if worst:
         w(c("\n  Lowest-scoring episodes\n", _BOLD))
         for s, ep in worst:
-            fs = sorted(r.episode_findings(ep), key=lambda f: -int(f.severity))
+            fs = sorted(r.episode_findings(ep), key=lambda f: -int(f.weighs))
             w(f"  episode {ep:<6} score {s:>5.0f}  {fs[0].message if fs else ''}")
             w(f"  (+{len(fs) - 1} more)\n" if len(fs) > 1 else "\n")
     bad = r.bad_episodes()
@@ -244,7 +244,7 @@ def write_html(r: Result, path: Path) -> None:
         for ep, s in flagged[:500]:
             items = "<br>".join(
                 f"<span class='{f.severity.label}'>{f.severity.label}</span> {e(f.message)}"
-                for f in sorted(r.episode_findings(ep), key=lambda f: -int(f.severity))
+                for f in sorted(r.episode_findings(ep), key=lambda f: -int(f.weighs))
             )
             parts.append(f"<tr><td>{ep}</td><td>{s:.0f}</td><td>{items}</td></tr>")
         parts.append("</table></div>")

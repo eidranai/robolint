@@ -24,10 +24,21 @@ class Finding:
     message: str
     episode: int | None = None
     details: dict[str, Any] = field(default_factory=dict)
+    # Training advice (idle padding, a gripper that never moves, ...) is not a fault of the recording, so its
+    # level is "info"; `scored_as` keeps it counting in the score and in --exclude-level like the level named here.
+    scored_as: Severity | None = None
+
+    @property
+    def weighs(self) -> Severity:
+        return max(self.severity, self.scored_as or self.severity)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["severity"] = self.severity.label
+        if self.scored_as is None:
+            del d["scored_as"]
+        else:
+            d["scored_as"] = self.scored_as.label
         return d
 
 
@@ -157,8 +168,8 @@ def score(findings: list[Finding], episode_indices: list[int], weights: ScoreWei
     for f in findings:
         bucket = dataset_level if f.episode is None else per_ep.setdefault(f.episode, {})
         prev = bucket.get(f.code)
-        if prev is None or f.severity > prev:
-            bucket[f.code] = f.severity
+        if prev is None or f.weighs > prev:
+            bucket[f.code] = f.weighs
 
     ep_scores: dict[int, float] = {}
     clean = with_err = with_warn = 0

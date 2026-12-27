@@ -58,7 +58,7 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
                     "TASK_INDEX_UNKNOWN", E, f"task_index values {unknown[:5]} have no task description", ep.index
                 )
         if ep.tasks and not any(t.strip() for t in ep.tasks):
-            yield Finding("EPISODE_TASK_EMPTY", W, "episode's task description is empty", ep.index)
+            yield Finding("EPISODE_TASK_EMPTY", I, "episode's task description is empty", ep.index, scored_as=W)
 
     yield from _duplicates(ds, cfg)
 

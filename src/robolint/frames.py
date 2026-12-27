@@ -174,6 +174,10 @@ class FrameStore:
             cols[name] = a
         return a
 
+    def stored_in_order(self, ep: int) -> bool:
+        """False if the episode's rows had to be sorted by frame_index."""
+        return self._entry(ep)[0] is None
+
     def drop_episode_cache(self) -> None:
         self._episodes.clear()
 

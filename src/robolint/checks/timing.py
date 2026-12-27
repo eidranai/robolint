@@ -42,6 +42,14 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
                     ep.index,
                     {"missing_frames": missing, "gaps": len(gaps)},
                 )
+            if not dup and ds.store is not None and not ds.store.stored_in_order(ep.index):
+                yield Finding(
+                    "ROWS_OUT_OF_ORDER",
+                    W,
+                    "the rows are not stored in time order (they were sorted by frame_index for the other checks; a "
+                    "loader that reads them as they are gets a jumbled recording)",
+                    ep.index,
+                )
 
         ts = ep.frames.get("timestamp")
         if ts is None or fps is None or n < 2:
@@ -94,11 +102,14 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             expected = (n - 1) * period
             actual = ts[-1] - ts[0]
             drift = actual - expected
-            if abs(drift) > cfg.drift_frames * period:
+            # Stamps written by a program are perfectly even, so even a small difference in rate shows.
+            even = n >= 20 and float(np.std(dt)) < 0.01 * period and abs(drift) > cfg.rate_tol * expected
+            if abs(drift) > cfg.drift_frames * period or even:
                 yield Finding(
                     "TIMESTAMP_DRIFT",
                     W,
-                    f"timestamps drift {drift * 1000:+.0f} ms from the declared {fps:g} fps over the episode",
+                    f"timestamps drift {drift * 1000:+.0f} ms from the declared {fps:g} fps over the episode "
+                    f"(they run at {(n - 1) / actual:.4g} fps)",
                     ep.index,
                     {"drift_s": float(drift)},
                 )

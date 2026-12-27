@@ -10,6 +10,9 @@ from robolint.cli import main
 from .synth import make_dataset
 
 
+ADVICE = {"ACTION_SPIKE", "IDLE_PADDING", "JOINT_AT_LIMIT", "GRIPPER_NEVER_ACTUATES"}
+
+
 def codes(result, episode=None):
     return {f.code for f in result.findings if f.episode == episode}
 
@@ -53,7 +56,9 @@ def test_each_fault_is_detected_only_where_injected(tmp_path, version, fault, co
     hits = [f for f in r.findings if f.code == code]
     assert hits, f"{code} not detected; got {sorted({f.code for f in r.findings})}"
     assert {f.episode for f in hits} == {4}
-    assert max(f.severity for f in hits) == severity
+    assert max(f.weighs for f in hits) == severity
+    # Training advice counts in the score but is not called a fault of the recording.
+    assert max(f.severity for f in hits) == (Severity.INFO if code in ADVICE else severity)
     # healthy episodes stay clean
     for ep in (0, 1, 2, 7):
         assert not [f for f in r.findings if f.episode == ep and f.severity >= Severity.WARNING]

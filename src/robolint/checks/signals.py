@@ -365,7 +365,7 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
 def _gripper(ep: int, ep_rng: np.ndarray, st: DimStats, cfg: Config) -> Iterator[Finding]:
     g = st.gripper_mask() & st.active
     if g.any() and np.all(ep_rng[g] < cfg.gripper_tol * st.rng[g]):
-        yield Finding("GRIPPER_NEVER_ACTUATES", W, "the gripper never opens or closes in this episode", ep)
+        yield Finding("GRIPPER_NEVER_ACTUATES", I, "the gripper never opens or closes in this episode", ep, scored_as=W)
 
 
 def idle_bounds(a: np.ndarray, st: DimStats, cfg: Config) -> tuple[int, int]:
@@ -388,13 +388,13 @@ def _idle(ep: int, a: np.ndarray, st: DimStats, cfg: Config) -> Iterator[Finding
         return
     frac = (lead + tail) / n
     if frac >= cfg.idle_info:
-        sev = W if frac >= cfg.idle_warn else I
         yield Finding(
             "IDLE_PADDING",
-            sev,
+            I,
             f"{frac * 100:.0f}% of the episode is idle ({lead} frames before motion starts, {tail} after it ends)",
             ep,
             {"idle_fraction": round(frac, 3), "lead_frames": lead, "tail_frames": tail},
+            scored_as=W if frac >= cfg.idle_warn else None,
         )
 
 
@@ -446,10 +446,11 @@ def _spikes(ep: int, a: np.ndarray, st: DimStats, cfg: Config) -> Iterator[Findi
     n = len(events)
     yield Finding(
         "ACTION_SPIKE",
-        W,
+        I,
         f"{n} sudden action {'jump' if n == 1 else 'jumps'} (likely teleoperation glitches) in {', '.join(dims)}",
         ep,
         {"count": n, "frames": events[:20], "dims": dims},
+        scored_as=W,
     )
 
 
@@ -482,11 +483,12 @@ def _limits(ep: int, s: np.ndarray, a: np.ndarray, st: DimStats, fps: float, cfg
     if pushed:
         yield Finding(
             "JOINT_AT_LIMIT",
-            W,
+            I,
             f"pushed past its limit for {cfg.limit_seconds:g}s+ during the task while the arm stays pinned "
             f"(hard stop): {', '.join(pushed)}",
             ep,
             {"joints": pushed},
+            scored_as=W,
         )
     if offset:
         yield Finding(

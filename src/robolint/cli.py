@@ -16,6 +16,7 @@ from .dataset import DatasetError
 from .export import export_clean
 from .findings import ScoreWeights, Severity
 from .report import audit_markdown, write_exclude, write_html, write_json, write_text
+from .robot import load_robot
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -35,6 +36,13 @@ def _common(p: argparse.ArgumentParser) -> None:
         help="change how much of the score a finding takes (0 to 1): KEY is error, warning or info "
         "(episode findings), dataset-error, dataset-warning or dataset-info, or a finding code "
         "such as IDLE_PADDING; repeatable",
+    )
+    p.add_argument(
+        "--robot",
+        type=Path,
+        metavar="FILE",
+        help="what the robot can do: a JSON file with joint names, units and limits, or a URDF. Position, speed and "
+        'effort limits, units and the frame rate are checked against it (see README, "Robot limits")',
     )
     r = p.add_argument_group("ROS 2 bags (an .mcap file, or a folder of bags, one per episode)")
     r.add_argument(
@@ -88,6 +96,7 @@ def _weights(items: list[str] | None) -> ScoreWeights:
 
 def _config(args: argparse.Namespace) -> Config:
     return Config(
+        robot=load_robot(args.robot) if args.robot else None,
         score_weights=_weights(args.weight),
         action_keys=tuple(args.action_key or ()),
         state_keys=tuple(args.state_key or ()),
@@ -177,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _cmd_check(args: argparse.Namespace) -> int:
     try:
         cfg = _config(args)
-    except ValueError as e:
+    except (ValueError, DatasetError) as e:
         print(f"robolint: {e}", file=sys.stderr)
         return 2
     try:
@@ -234,7 +243,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
         drop = set(result.bad_episodes(level))
         reasons: dict[int, list[str]] = {}
         for f in result.findings:
-            if f.episode in drop and f.severity >= level:
+            if f.episode in drop and f.weighs >= level:
                 reasons.setdefault(f.episode, []).append(f.code)
         trim = idle_trims(result, drop, margin_s=0.25) if args.trim_idle else None
         try:
@@ -306,7 +315,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         return 2
     try:
         cfg = _config(args)
-    except ValueError as e:
+    except (ValueError, DatasetError) as e:
         print(f"robolint audit: {e}", file=sys.stderr)
         return 2
     out: Path = args.out
