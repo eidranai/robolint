@@ -24,13 +24,8 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
     if robot is None:
         return
     fps = ds.fps
-    if robot.fps and fps and abs(robot.fps / fps - 1.0) > 0.002:
-        yield Finding(
-            "FPS_MISMATCH",
-            E,
-            f"the robot file says {robot.fps:g} frames per second, the dataset {fps:g}",
-            details={"robot": robot.fps, "dataset": fps},
-        )
+    if robot.fps:
+        yield from _rates(ds, robot.fps)
     if not robot.joints:
         return
     width = _width(ds, STATE)
@@ -76,6 +71,54 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             yield from _positions(ds, pos, pairs, names, fps or 30.0)
             yield from _speeds(ds, pos, pairs, names, fps)
     yield from _efforts(ds, eps, pairs, names)
+
+
+def _rates(ds: Dataset, want: float) -> Iterator[Finding]:
+    """The declared frame rate, and the rate each recording really runs at, against the robot file."""
+    fps = ds.fps
+    measured = ds.info.get("source_format") == "ros2" or (fps is not None and fps != round(fps))
+    if fps and abs(fps / want - 1.0) > (0.02 if measured else 0.002):
+        yield Finding(
+            "FPS_MISMATCH",
+            E,
+            f"the robot file says {want:g} frames per second, the dataset {fps:.6g}",
+            details={"robot": want, "dataset": fps},
+        )
+        return
+    off, judged = [], 0
+    for ep in ds.episodes:
+        ts = ep.frames.get("timestamp")
+        if ts is None or ep.length < 10 or not np.all(np.isfinite(ts)):
+            continue
+        dt = np.diff(ts.astype(np.float64))
+        usual = float(np.median(dt))
+        if usual <= 0:
+            continue
+        judged += 1
+        # Lost rows and single jumps of the clock are other findings: only the steps between them count here.
+        dt = dt[(dt > 0) & (dt < 1.5 * usual)]
+        wobble = float(np.std(dt)) / usual
+        rate = 1.0 / float(np.mean(dt))
+        # Stamps written by a program are even, and any difference shows. A real clock wobbles a little.
+        if abs(rate / want - 1.0) > (0.003 if wobble < 0.01 else max(0.02, 4.0 * wobble / math.sqrt(len(dt)))):
+            off.append((ep.index, rate))
+    if off and len(off) == judged:
+        rate = float(np.median([r for _, r in off]))
+        yield Finding(
+            "FPS_MISMATCH",
+            E,
+            f"the robot file says {want:g} frames per second, but by their timestamps the recordings run at {rate:.4g}",
+            details={"robot": want, "recorded": round(rate, 6)},
+        )
+        return
+    for ep_index, rate in off:
+        yield Finding(
+            "FPS_MISMATCH",
+            W,
+            f"by its timestamps this recording runs at {rate:.4g} frames per second, the robot file says {want:g}",
+            ep_index,
+            {"robot": want, "recorded": round(rate, 6)},
+        )
 
 
 def _state(ds: Dataset, pos: int, width: int) -> np.ndarray | None:
@@ -161,7 +204,8 @@ def _positions(ds: Dataset, pos: int, pairs, names: list[str], fps: float) -> It
                     if m / span > worst[1]:
                         worst = (names[i], m / span, float(x[int(np.nanargmax(past))]), f"{bound:.4g}")
                 elif not HAND.search(names[i]):
-                    at = [(b, q) for b, q in _runs(np.abs(past) <= tol) if q - b >= max(3, int(0.1 * fps))]
+                    exact = 2e-6 * max(1.0, abs(bound))  # as close as a stored 32-bit number gets
+                    at = [(b, q) for b, q in _runs(np.abs(past) <= exact) if q - b >= max(3, int(0.1 * fps))]
                     if at:
                         b, q = max(at, key=lambda r: r[1] - r[0])
                         pinned.append((names[i], b, q - b))

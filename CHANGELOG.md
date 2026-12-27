@@ -102,6 +102,9 @@
   `JOINT_AT_LIMIT`, `EPISODE_SHORT`, `TASK_EMPTY`, `TASKS_MISSING` and `EPISODE_TASK_EMPTY` are now info: they say how useful a
   recording is, not that something is wrong with it. They cost the same score as before and still count for
   `--exclude-level warning` (`scored_as` in the JSON).
+- **A recording without commands is no longer called an error.** `NO_ACTIONS` is info: a robot's log is a sound
+  recording, only not one to train a policy on. The dataset still scores 0, and `--fail-on-error` still fails.
+- Drift is judged against how much the clock wobbles, so a real clock's wobble does not add up to a warning.
 - **A damaged data file is a finding, not a crash** (`DATA_FILE_UNREADABLE`, an error). The files that can be
   read are still checked. The same goes for damaged bags and for bags with other joints than the first.
 - **Episodes with errors cap the grade.** The score is unchanged, but the letter grade can be no

@@ -173,3 +173,43 @@ def test_the_command_line_takes_the_robot_file(tmp_path):
     root, out = make(tmp_path / "ds", bump(4, LOWER[4] - 1.0)), tmp_path / "r.json"
     assert main(["check", str(root), "--robot", str(robot_file(tmp_path / "robot.json")), "--json", str(out)]) == 0
     assert any(f["code"] == "POSITION_LIMIT" and f["episode"] == 2 for f in json.loads(out.read_text())["findings"])
+
+
+def test_a_recording_that_runs_at_another_rate_is_named(tmp_path):
+    def slow(eps):
+        eps[2]["timestamp"] = eps[2]["timestamp"] * 1.2
+
+    r = lint(make(tmp_path / "ds", slow), robot=robot_file(tmp_path / "robot.json"))
+    hits = [f for f in r.findings if f.code == "FPS_MISMATCH"]
+    assert [f.episode for f in hits] == [2] and hits[0].details["recorded"] == pytest.approx(25, rel=0.01)
+
+
+def test_time_stamps_in_another_unit_show_against_the_robot_file(tmp_path):
+    def milliseconds(eps):
+        for ep in eps:
+            ep["timestamp"] = ep["timestamp"] * 1000
+
+    root = make(tmp_path / "ds", milliseconds, fps=FPS / 1000)  # a converter worked the rate out from the stamps
+    assert told(lint(root)) == []  # nothing contradicts them...
+    assert ("FPS_MISMATCH", None) in told(lint(root, robot=robot_file(tmp_path / "robot.json")))
+
+
+def test_a_clock_that_wobbles_is_sound(tmp_path):
+    def wobble(eps):
+        for k, ep in enumerate(eps):
+            rng = np.random.default_rng(k)
+            n = len(ep["index"])
+            steps = (1 + 0.06 * np.sin(np.arange(n - 1) / 17 + k) + rng.normal(0, 0.03, n - 1)) / FPS
+            ep["timestamp"] = np.concatenate([[0.0], np.cumsum(steps)])
+
+    assert told(lint(make(tmp_path / "ds", wobble), robot=robot_file(tmp_path / "robot.json"))) == []
+
+
+def test_a_fast_move_below_the_speed_limit_is_sound(tmp_path):
+    def quick(eps):
+        for key in (STATE, "action"):
+            x = eps[2][key][:, 0]
+            x[60:] += np.where(np.arange(len(x) - 60) < 9, 0.1, 0.0)  # out in one frame and back: 3 of 4.5 rad/s
+
+    root = make(tmp_path / "ds", quick)
+    assert told(lint(root, robot=robot_file(tmp_path / "robot.json"))) == []

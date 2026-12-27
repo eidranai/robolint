@@ -102,9 +102,11 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             expected = (n - 1) * period
             actual = ts[-1] - ts[0]
             drift = actual - expected
-            # Stamps written by a program are perfectly even, so even a small difference in rate shows.
-            even = n >= 20 and float(np.std(dt)) < 0.01 * period and abs(drift) > cfg.rate_tol * expected
-            if abs(drift) > cfg.drift_frames * period or even:
+            # Stamps written by a program are perfectly even, so even a small difference in rate shows. A real
+            # clock wobbles, and its steps add up to some drift by chance.
+            wobble = float(np.std(dt))
+            even = n >= 20 and wobble < 0.01 * period and abs(drift) > cfg.rate_tol * expected
+            if abs(drift) > max(cfg.drift_frames * period, 4.0 * wobble * np.sqrt(n - 1)) or even:
                 yield Finding(
                     "TIMESTAMP_DRIFT",
                     W,

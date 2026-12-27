@@ -79,6 +79,7 @@ class _Dims:
     skip: np.ndarray  # constant, on/off or gripper dimensions: they jump and rest by design
     turn: np.ndarray  # a full turn in the dimension's unit (0 when it is not an angle)
     need: int = 8  # frames a reading must stand still to be looked at
+    top: np.ndarray = field(default_factory=lambda: np.zeros(0))  # speed limit from the robot file (inf: not given)
     quats: list[int] = field(default_factory=list)  # first dimension of each rotation (quaternion) in the state
     tilt: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # angles of a rotation in space, not of a joint
     a_rng: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -227,6 +228,11 @@ def _prepare(ds: Dataset, cfg: Config) -> _Dims | None:
         need=max(6, int(round(0.25 * (ds.fps or 30.0)))),
         quats=_quaternions(ds, len(names)),
     )
+    d.top = np.full(len(names), np.inf)
+    if cfg.robot is not None and cfg.robot.unit_known:
+        for joint, j in zip(cfg.robot.joints, cfg.robot.match(ds.feature_names(STATE), len(names)), strict=True):
+            if j is not None and joint.max_speed:
+                d.top[j] = joint.max_speed
     for pos in range(len(ds.episodes)):
         got = _arrays(ds, pos, d)
         if got is not None:
@@ -820,7 +826,9 @@ def _events(
             t = np.flatnonzero(np.abs(step[:, j] - d.turn[j]) < 0.03 * d.turn[j])
             if len(t):
                 turned[j] = int(t[0]) + 1
-        big = np.flatnonzero(step[:, j] > max(8 * norm[j], 0.06 * d.rng[j], d.turn[j] / 240.0))
+        # Fast, but within the speed limit the robot file gives: the joint can do that.
+        can = d.top[j] / fps if np.isfinite(d.top[j]) else 0.0
+        big = np.flatnonzero(step[:, j] > max(8 * norm[j], 0.06 * d.rng[j], d.turn[j] / 240.0, can))
         for t in big[:50]:
             row = int(t) + 1
             if row not in told and row not in told_here and j not in turned and _alone(ds_[:, j], int(t)):

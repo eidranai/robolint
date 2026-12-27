@@ -94,10 +94,10 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             yield Finding("FEATURE_MISSING", E, f"feature '{key}' is declared in info.json but absent from the data")
 
     if "action" not in ds.data_columns:
-        # A robot's log without a command topic is a sound recording, only not one to train a policy on.
+        # A robot's log without commands is a sound recording, only not one to train a policy on.
         yield Finding(
             "NO_ACTIONS",
-            I if info.get("source_format") == "ros2" else E,
+            I,
             "dataset has no 'action' column; it cannot be used for policy training",
             scored_as=E,
         )

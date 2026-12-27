@@ -260,7 +260,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if args.fail_under is not None and result.scores.dataset_score < args.fail_under:
         return 1
     if args.fail_on_error and (
-        result.scores.episodes_with_errors or any(f.severity >= Severity.ERROR for f in result.dataset_findings)
+        result.scores.episodes_with_errors or any(f.weighs >= Severity.ERROR for f in result.dataset_findings)
     ):
         return 1
     return 0
