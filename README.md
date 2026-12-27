@@ -17,7 +17,7 @@ robolint report: demo_ds
   format v3.0 · robot so101_follower · 40 episodes · 7,032 frames · 30.0 fps · cameras: observation.images.front
 
   Score 85.2/100  (grade B)
-  clean episodes 30 (75%) · with warnings 5 (12%) · with errors 5 (12%)
+  clean episodes 30 (75%) · with warnings or advice 5 (12%) · with errors 5 (12%)
 
   Issues
   error    DEAD_EPISODE               1 episode

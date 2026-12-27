@@ -142,7 +142,7 @@ def write_text(
         w(f"  grade capped: {sc.grade_cap}\n")
     w(
         f"  clean episodes {sc.clean_episodes} ({_pct(sc.clean_episodes, n_eps)}) · "
-        f"with warnings {sc.episodes_with_warnings} ({_pct(sc.episodes_with_warnings, n_eps)}) · "
+        f"with warnings or advice {sc.episodes_with_warnings} ({_pct(sc.episodes_with_warnings, n_eps)}) · "
         f"with errors {sc.episodes_with_errors} ({_pct(sc.episodes_with_errors, n_eps)})\n"
     )
     for key, parts in ds.key_sources.items():
