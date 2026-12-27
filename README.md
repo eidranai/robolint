@@ -50,6 +50,9 @@ robolint finds them in seconds and tells you exactly which episodes to drop or f
 |---|---|
 | **Timing** | dropped frames (timestamp gaps), timestamps going backwards, jitter, drift from declared fps, frame_index gaps and duplicates |
 | **Actions & state** | NaN/inf values, dead episodes (robot never moves), frozen state (follower disconnected), teleop glitches (action spikes), idle lead-in/tail padding, gripper never actuating, **failed grasps** (the gripper closes on nothing: a failed demo) and recovered re-grasps, joints pinned at limits, **action-to-state lag** (the dataset's typical delay between command and measured state, and episodes whose delay is far off it) |
+| **Sensors** | joints whose reading **stands still** while the robot moves on, never changes at all, **drops to 0** or **jumps** in one frame; old readings written again; angles that jump by a full turn; a "measured" state that is really a **copy of the command**; stored speeds that don't match the motion |
+| **Calibration** | one joint **turned around**, **shifted** or **swapped** with another against its command, one recording in **degrees among radians** or from another robot |
+| **Robot limits** (`--robot`) | position, speed and effort limits, units, joint names and frame rate, against a small JSON file or a URDF (see [Robot limits](#robot-limits)) |
 | **Episodes** | false starts, truncated and runaway episodes, metadata/data length mismatches, near-duplicate episodes, missing or unknown tasks |
 | **Video** (`--videos`) | missing or unreadable files, **frames missing mid-episode** (gaps in the frame timestamps of every file, read without decoding), duplicate or out-of-order frame timestamps, video/action length mismatches, black, blown-out, blank, and frozen camera feeds, **frozen stretches mid-episode** (the image stops changing for a second or more while the joints that camera sees keep moving), fps and resolution mismatches in every file, **action/video sync** (each camera's typical delay behind the commanded motion, and episodes whose video is shifted in time against the actions) |
 | **Columns** | split action and state columns (`action.left_arm` + `action.right_arm`) are found and joined; grippers can be named when the dimension names don't say "gripper" (see [Choosing columns](#choosing-columns)) |
@@ -90,6 +93,10 @@ robolint check your-org/your-dataset --exclude-out flagged.txt --exclude-level w
 robolint check ./my_dataset --fail-under 85
 robolint check ./my_dataset --fail-on-error
 
+# Hold the recording against what the robot can do (joint limits, units, frame rate)
+robolint check ./my_dataset --robot robot.json
+robolint check ./my_dataset --robot my_robot.urdf
+
 # Spot-check a huge dataset: downloads only the files for the first N episodes
 robolint check cadene/droid_1.0.1 --max-episodes 200
 
@@ -118,6 +125,64 @@ for f in result.findings:
 ```
 
 Install options: `robolint` (local datasets), `robolint[hub]` (Hub downloads), `robolint[video]` (camera checks), `robolint[ros2]` (ROS 2 bags), `robolint[all]`.
+
+## Robot limits
+
+robolint does not guess what your robot can do. Tell it with `--robot`, and every recording is held against
+it: position, speed and effort limits, units, joint names and the frame rate. A small JSON file is enough:
+
+```json
+{
+  "fps": 30,
+  "joints": [
+    {"name": "shoulder_pan.pos", "unit": "deg", "lower": -110, "upper": 110, "max_speed": 180, "max_effort": 3.0},
+    {"name": "gripper.pos", "lower": 0, "upper": 100}
+  ]
+}
+```
+
+- `name` is the joint's name in `observation.state`. Endings such as `.pos` may be left out. If no name
+  matches and there are as many joints as state dimensions, they are taken in order.
+- `unit` (`rad`, `deg`, `m`, `mm` or `percent`) is the unit of the recorded values and of the limits beside
+  it. `max_speed` is that unit per second. `max_effort` is in the unit of the recorded efforts.
+- Everything except the name is optional. What is not given is not judged, and the report says so
+  (`LIMITS_NOT_CHECKED`, a note).
+- Speeds are worked out from the recorded positions. Efforts are read from a column such as
+  `observation.effort` or `observation.torque`, or from state dimensions such as `elbow.effort`.
+
+A **URDF** works too. Its limits are in radians and metres, and robolint works out whether the recording is in
+radians or degrees. From Python: `lint(dataset, robot="robot.json")`.
+
+## Kinds of problem
+
+Every finding has a code, a level and, in the JSON report, a `problem`: the kind of thing that is wrong. Errors
+and warnings are faults of the recording. Info findings are notes and training advice: true, often worth
+acting on, but no fault. Advice that costs score says so in `scored_as`.
+
+| `problem` | What it means | Codes |
+|---|---|---|
+| `missing_values` | a value is missing or not a number | `NONFINITE_VALUES`, `TIMESTAMP_NONFINITE`, `DATA_COLUMN_INVALID` (empty rows) |
+| `lost_rows` | rows or time are missing | `DROPPED_FRAMES`, `FRAME_INDEX_GAP`, `FRAME_INDEX_OFFSET`, `EPISODE_LENGTH_MISMATCH`, `FRAME_COUNT_MISMATCH`, `EPISODE_COUNT_MISMATCH`, `EPISODE_INDEX_GAPS`, `GLOBAL_INDEX_GAPS`, `EMPTY_EPISODE`, `EPISODE_TOO_SHORT`, `EPISODE_SHORT` |
+| `repeated_rows` | rows are there twice | `FRAME_INDEX_DUPLICATE`, `GLOBAL_INDEX_DUPLICATES`, `REPEATED_ROWS`, `DUPLICATE_EPISODE` |
+| `clock` | the clock, the row order or the frame rate is wrong | `TIMESTAMP_NONMONOTONIC`, `TIMESTAMP_DRIFT`, `TIMESTAMP_JITTER`, `ROWS_OUT_OF_ORDER`, `FPS_MISMATCH`, `FPS_MISSING`, `NO_TIMESTAMPS`, `TIMESTAMP_OFFSET`, `STATE_LAG_OUTLIER` |
+| `still_sensor` | a sensor stands still | `STATE_FROZEN`, `JOINT_FROZEN`, `JOINT_DEAD` |
+| `jump` | a value drops out or jumps | `SENSOR_DROPOUT`, `STATE_JUMP` |
+| `full_turn` | an angle jumps by a full turn | `ANGLE_WRAP` |
+| `unit` | the unit is wrong | `UNIT_MISMATCH` |
+| `does_not_fit` | joints, names or sizes do not fit | `JOINT_SIGN_FLIPPED`, `JOINTS_SWAPPED`, `JOINT_OFFSET`, `ROBOT_MISMATCH`, `ROBOT_FILE_MISMATCH`, `NOT_JOINT_ANGLES`, `SHAPE_MISMATCH`, `FEATURE_MISSING`, `TASK_INDEX_UNKNOWN`, `DATA_COLUMN_INVALID` (another width) |
+| `stored_speed` | stored speeds do not fit the motion | `SPEED_MISMATCH` |
+| `copied` | the positions are a copy of the commands | `STATE_COPIES_ACTION` |
+| `position_limit`, `speed_limit`, `effort_limit` | a limit from the robot file is broken or reached | `POSITION_LIMIT`, `POSITION_LIMIT_REACHED`, `SPEED_LIMIT`, `EFFORT_LIMIT` |
+| `damaged_file` | a file is damaged or cannot be used | `DATA_FILE_UNREADABLE`, `DATA_FILE_SKIPPED`, `METADATA_INCOMPLETE`, `OLD_FORMAT` |
+| `no_motion` | nothing is commanded, or no commands were recorded | `DEAD_EPISODE`, `NO_ACTIONS` |
+| `failed_task` | the demonstration likely failed | `FAILED_GRASP`, `POLICY_OUTLIER` |
+| `video` | something is wrong with a camera | all `VIDEO_...` codes |
+| `advice` | training advice, not a fault (info) | `ACTION_SPIKE`, `IDLE_PADDING`, `GRIPPER_NEVER_ACTUATES`, `JOINT_AT_LIMIT`, `CALIBRATION_OFFSET`, `QUATERNION_FLIP`, `TASK_EMPTY`, `TASK_VAGUE`, ... |
+| `note` | for reference (info) | `STATE_LAG`, `VIDEO_LAG`, `LIMITS_NOT_CHECKED`, `PARTIAL_CHECK`, ... |
+
+How the sensor checks decide: a joint is only compared with its command on a robot whose joints clearly
+follow their commands, and only against what is normal for that joint in the rest of the dataset. An arm that
+sags a few degrees, answers late, waits, or closes its gripper on an object raises nothing.
 
 ## Learned check
 
@@ -190,7 +255,11 @@ robolint convert ./bags/ ./my_lerobot_dataset --task "Pick up the cube"   # just
   target, joy, teleop, setpoint, desired). Without one, actions are not checked and the report says so.
 - **Frames** follow the state topic's own messages, and each frame takes the latest command sent at
   or before it, so dropped or late messages show up in the timing checks as they happened.
-  Timestamps come from message headers when set, otherwise from log times.
+  Timestamps come from message headers when set, otherwise from log times, and stay as recorded even
+  when they go back.
+- **Speeds and efforts** in the state's `JointState` messages are read too, as `observation.velocity` and
+  `observation.effort`.
+- A damaged bag, or one with other joints than the first, is a finding. The other bags are still checked.
 - Supported types: `sensor_msgs/JointState`, `sensor_msgs/Joy`, `std_msgs/Float32MultiArray`
   and `Float64MultiArray`, `trajectory_msgs/JointTrajectory`, `geometry_msgs/Twist(Stamped)` and
   `Pose(Stamped)`. Camera topics are listed in the report; their images are not checked yet.
@@ -210,7 +279,7 @@ by name. The report says which columns were joined. A column called `actions` is
 action. To choose the columns yourself, pass `--action-key` and `--state-key` once per column, in
 the order to join them (`Config(action_keys=..., state_keys=...)` from Python).
 
-The grasp, gripper and joint-limit checks find grippers by name: any dimension whose name contains
+The grasp and gripper checks find grippers by name: any dimension whose name contains
 "gripper". When a gripper is called something else, or the dataset declares no dimension names at
 all, name it with `--gripper`, by name or by 0-based index, once per gripper. The state's gripper
 is taken to be the dimension with the same name, or at the same index when action and state have

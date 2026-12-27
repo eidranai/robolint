@@ -390,12 +390,13 @@ def _plan(
                 dtypes.append(p.dtypes[name])
                 continue
             why = "is missing" if aw is None else f"has width {aw} instead of {w}"
+            kind = "damaged_file" if aw is None else "does_not_fit"
             rel = files[p.fid].rel
             errors.append(
                 (
                     "DATA_COLUMN_INVALID",
                     f"column '{name}' {why} in {rel}; its {p.rows} rows were treated as missing",
-                    {"column": name, "file": rel, "rows": p.rows},
+                    {"column": name, "file": rel, "rows": p.rows, "problem": kind},
                 )
             )
             dtypes.append(np.dtype(np.float32))
@@ -506,8 +507,13 @@ def _scan(
             if arr is None:
                 continue
             if problem:
+                kind = "does_not_fit" if "width" in problem else "missing_values"
                 errors.append(
-                    ("DATA_COLUMN_INVALID", f"column '{name}' in {rel}: {problem}", {"column": name, "file": rel})
+                    (
+                        "DATA_COLUMN_INVALID",
+                        f"column '{name}' in {rel}: {problem}",
+                        {"column": name, "file": rel, "problem": kind},
+                    )
                 )
             widths[name] = 0 if arr.ndim == 1 else arr.shape[1]
             dtypes[name] = arr.dtype

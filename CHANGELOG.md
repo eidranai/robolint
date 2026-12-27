@@ -1,18 +1,25 @@
 # Changelog
 
-## Unreleased
-
-### Fixed
-- **Quick mode (`--max-episodes`) no longer skips data when the metadata is wrong.** It chose
-  which files to download from `meta/episodes`, so a dataset whose metadata lists fewer episodes
-  than its data holds (the kind of problem robolint exists to catch) was graded on only the
-  listed files. EPITECH-LILLE/eval_training scored 60.3 (D) with 32,757 of its 41,686 frames
-  instead of 39.9 (F). Every data file is now downloaded when the episode index
-  (`meta/episodes`, v3) or the declared total (v2) is no bigger than `--max-episodes`. The index
-  decides for v3, so a dataset whose info.json declares 6 episodes while its index lists
-  thousands is still spot-checked, not downloaded whole.
+## 0.2.0
 
 ### Added
+- **Robot limits.** `--robot FILE` holds a recording against what the robot can do: position, speed and effort
+  limits (`POSITION_LIMIT`, `POSITION_LIMIT_REACHED`, `SPEED_LIMIT`, `EFFORT_LIMIT`), units (`UNIT_MISMATCH`),
+  joint names (`ROBOT_FILE_MISMATCH`) and the frame rate (`FPS_MISMATCH`). FILE is a small JSON file or a
+  URDF. From Python: `lint(..., robot=...)`.
+- **Sensor checks** on the measured state: a joint that stands still while the robot moves on
+  (`JOINT_FROZEN`) or never changes (`JOINT_DEAD`), readings that drop to 0 (`SENSOR_DROPOUT`) or jump in one
+  frame (`STATE_JUMP`), old readings written again (`REPEATED_ROWS`), angles that jump by a full turn
+  (`ANGLE_WRAP`), a state that is a copy of the command (`STATE_COPIES_ACTION`), and stored speeds that do not
+  match the motion (`SPEED_MISMATCH`).
+- **Calibration checks** of each joint against its command and of each recording against the others: a joint
+  turned around (`JOINT_SIGN_FLIPPED`), swapped (`JOINTS_SWAPPED`) or shifted (`JOINT_OFFSET`), a recording in
+  another unit (`UNIT_MISMATCH`) or from another robot (`ROBOT_MISMATCH`), and directions or rotations stored as
+  joints (`NOT_JOINT_ANGLES`).
+- Rows that are not stored in time order are reported (`ROWS_OUT_OF_ORDER`), and evenly spaced timestamps that
+  run a little off the declared rate (0.25% or more) count as drift.
+- Every finding in the JSON report names its kind of `problem`; the README lists them all.
+- ROS 2 bags: joint speeds and efforts are read, and logs without a command topic get the sensor checks.
 - **`--trim-idle`** (with `--export-clean`) repairs episodes instead of deleting them: idle
   lead-in and tail frames are cut, keeping 0.25 s of rest at each end, by moving each clip's video
   boundaries inward, with no re-encoding. LeRobot v3. Verified with LeRobot 0.7.1 that every frame
@@ -40,55 +47,6 @@
   review, dataset-level fixes), recording fixes, the worst episodes, and a copyable drop list. It is
   a single self-contained HTML file that prints cleanly to PDF. Also available as
   `robolint.audit_report.write_audit_report`.
-
-### Changed
-- **Episodes with errors cap the grade.** The score is unchanged, but the letter grade can be no
-  better than B when any episode has errors, C over 5%, D over 15%, F over 30%, so an A always
-  means nothing has to be dropped before training. Reports say when a cap lowered the grade
-  (`grade_cap` in the JSON, a line in the text and HTML reports), and the HTML and audit reports
-  color the grade by letter instead of by score. Caps are set with `ScoreWeights.grade_caps`
-  (`()` turns them off). On the published audit: lerobot/svla_so100_stacking A to C (8.9% of
-  episodes with errors), lerobot/svla_so100_sorting A to B; the other 16 grades are unchanged.
-- **Scoring is consistent and its weights can be changed.** Each finding now keeps (1 − weight) of
-  the score instead of subtracting fixed points. Episode findings: error 1.0, warning 0.15, info
-  0.02, so one warning still gives 85, but warnings stack toward 0 without reaching it (before, 7
-  warnings scored 0, the same as an error). Dataset-level findings now scale the dataset score:
-  error 0.15, warning 0.05. Before, a dataset-level error cost a flat 10 points, less than a
-  single warning costs its episode. `NO_ACTIONS` and `NO_EPISODES` score the dataset 0. Weights
-  are set with `--weight KEY=W` (CLI) or `Config.score_weights` (`ScoreWeights`), and the JSON
-  report lists them under `score_weights`. On the 18-dataset audit no grade changes; recomputed
-  from the published findings (`benchmarks/audit_scores.py`): EPITECH-LILLE/eval_training 36.6 to
-  40.9 (F), kmg0620/so101_bomb_pick_place_v1 55.3 to 52.4 (F), jchandru08/so100_press_red_button
-  55.5 to 54.9 (F), SO-101-robot-learning/so101_pick_place 78.5 to 71.1 (C),
-  imstevenpmwork/omx_sentry_1 82.0 to 80.8 (B). The other 13 are unchanged. Episode scores can now
-  have decimals (72.25).
-- **Large datasets no longer need to fit in memory.** The loader reads each data file once, one
-  column at a time, to validate it and record which rows belong to which episode; episode columns
-  are then decoded when a check first reads them, with at most `--cache-mb` (default 512 MB) of
-  decoded data kept. Dataset-wide statistics, the grasp and lag checks, and the global index check
-  were rewritten to stream over episodes. Quantiles stay exact (two passes: a sample locates a
-  narrow band around each answer, then only the values in the band are kept), and correlations
-  are merged chunk by chunk. On a 10M-frame, 14-dimensional dataset peak memory drops from
-  7.3 GB to 1.1 GB (0.72 GB with `--cache-mb 128`) with identical findings; see the README's
-  "Large datasets" section.
-- `Episode.frames` is now a read-only mapping whose arrays are decoded on first use. Code that
-  modified those arrays in place must copy them first.
-
-- **Video: frozen-feed check no longer flags cameras that cannot see the motion.** Before,
-  `VIDEO_FROZEN` fired whenever any action moved and the image did not, so a wrist camera on a
-  resting arm was flagged while the other arm worked. It now uses the per-camera fit described
-  under `VIDEO_FREEZE` and stays quiet when only joints that camera does not see moved. It falls
-  back to the old behaviour when no fit is possible.
-- **Video: stream properties are summarized over every file.** `VIDEO_FPS_MISMATCH` and
-  `VIDEO_SHAPE_MISMATCH` now say how many of the camera's files are affected ("(3 of 50 files)"),
-  and are reported at the end of the video checks. When no shape is declared, files whose
-  resolution differs from the rest are reported. A file's frame rate is measured from the spacing
-  of its frame timestamps, so dropped frames no longer make a camera look slow. Only episodes in
-  files at the wrong rate are left out of the sync check, not the whole camera.
-- **Video: a file with no video stream** is reported as `VIDEO_UNREADABLE` instead of crashing
-  the run.
-
-### Added
 - **Split action and state columns.** When a dataset has no `action` or `observation.state` column,
   every numeric column under `action.` or `observation.state.` (for example `action.left_arm` and
   `action.right_arm`) is joined side by side, left before right, then by name; joined dimensions
@@ -138,6 +96,71 @@
   from it, by the same rules as above (0.25 s tolerance), are flagged. Feeds that are already black,
   blank, frozen, the wrong length or at the wrong frame rate are skipped, and the check is skipped
   without PyAV.
+
+### Changed
+- **Training advice is no longer called a warning.** `IDLE_PADDING`, `ACTION_SPIKE`, `GRIPPER_NEVER_ACTUATES`,
+  `JOINT_AT_LIMIT`, `TASK_EMPTY`, `TASKS_MISSING` and `EPISODE_TASK_EMPTY` are now info: they say how useful a
+  recording is, not that something is wrong with it. They cost the same score as before and still count for
+  `--exclude-level warning` (`scored_as` in the JSON).
+- **A damaged data file is a finding, not a crash** (`DATA_FILE_UNREADABLE`, an error). The files that can be
+  read are still checked. The same goes for damaged bags and for bags with other joints than the first.
+- **Episodes with errors cap the grade.** The score is unchanged, but the letter grade can be no
+  better than B when any episode has errors, C over 5%, D over 15%, F over 30%, so an A always
+  means nothing has to be dropped before training. Reports say when a cap lowered the grade
+  (`grade_cap` in the JSON, a line in the text and HTML reports), and the HTML and audit reports
+  color the grade by letter instead of by score. Caps are set with `ScoreWeights.grade_caps`
+  (`()` turns them off). On the published audit: lerobot/svla_so100_stacking A to C (8.9% of
+  episodes with errors), lerobot/svla_so100_sorting A to B; the other 16 grades are unchanged.
+- **Scoring is consistent and its weights can be changed.** Each finding now keeps (1 − weight) of
+  the score instead of subtracting fixed points. Episode findings: error 1.0, warning 0.15, info
+  0.02, so one warning still gives 85, but warnings stack toward 0 without reaching it (before, 7
+  warnings scored 0, the same as an error). Dataset-level findings now scale the dataset score:
+  error 0.15, warning 0.05. Before, a dataset-level error cost a flat 10 points, less than a
+  single warning costs its episode. `NO_ACTIONS` and `NO_EPISODES` score the dataset 0. Weights
+  are set with `--weight KEY=W` (CLI) or `Config.score_weights` (`ScoreWeights`), and the JSON
+  report lists them under `score_weights`. On the 18-dataset audit no grade changes; recomputed
+  from the published findings (`benchmarks/audit_scores.py`): EPITECH-LILLE/eval_training 36.6 to
+  40.9 (F), kmg0620/so101_bomb_pick_place_v1 55.3 to 52.4 (F), jchandru08/so100_press_red_button
+  55.5 to 54.9 (F), SO-101-robot-learning/so101_pick_place 78.5 to 71.1 (C),
+  imstevenpmwork/omx_sentry_1 82.0 to 80.8 (B). The other 13 are unchanged. Episode scores can now
+  have decimals (72.25).
+- **Large datasets no longer need to fit in memory.** The loader reads each data file once, one
+  column at a time, to validate it and record which rows belong to which episode; episode columns
+  are then decoded when a check first reads them, with at most `--cache-mb` (default 512 MB) of
+  decoded data kept. Dataset-wide statistics, the grasp and lag checks, and the global index check
+  were rewritten to stream over episodes. Quantiles stay exact (two passes: a sample locates a
+  narrow band around each answer, then only the values in the band are kept), and correlations
+  are merged chunk by chunk. On a 10M-frame, 14-dimensional dataset peak memory drops from
+  7.3 GB to 1.1 GB (0.72 GB with `--cache-mb 128`) with identical findings; see the README's
+  "Large datasets" section.
+- `Episode.frames` is now a read-only mapping whose arrays are decoded on first use. Code that
+  modified those arrays in place must copy them first.
+
+- **Video: frozen-feed check no longer flags cameras that cannot see the motion.** Before,
+  `VIDEO_FROZEN` fired whenever any action moved and the image did not, so a wrist camera on a
+  resting arm was flagged while the other arm worked. It now uses the per-camera fit described
+  under `VIDEO_FREEZE` and stays quiet when only joints that camera does not see moved. It falls
+  back to the old behaviour when no fit is possible.
+- **Video: stream properties are summarized over every file.** `VIDEO_FPS_MISMATCH` and
+  `VIDEO_SHAPE_MISMATCH` now say how many of the camera's files are affected ("(3 of 50 files)"),
+  and are reported at the end of the video checks. When no shape is declared, files whose
+  resolution differs from the rest are reported. A file's frame rate is measured from the spacing
+  of its frame timestamps, so dropped frames no longer make a camera look slow. Only episodes in
+  files at the wrong rate are left out of the sync check, not the whole camera.
+- **Video: a file with no video stream** is reported as `VIDEO_UNREADABLE` instead of crashing
+  the run.
+
+### Fixed
+- ROS 2 bags: messages were sorted by their stamps, which hid a clock that goes back, and a joint sent as NaN
+  was filled with its last value. Both are now kept as recorded.
+- **Quick mode (`--max-episodes`) no longer skips data when the metadata is wrong.** It chose
+  which files to download from `meta/episodes`, so a dataset whose metadata lists fewer episodes
+  than its data holds (the kind of problem robolint exists to catch) was graded on only the
+  listed files. EPITECH-LILLE/eval_training scored 60.3 (D) with 32,757 of its 41,686 frames
+  instead of 39.9 (F). Every data file is now downloaded when the episode index
+  (`meta/episodes`, v3) or the declared total (v2) is no bigger than `--max-episodes`. The index
+  decides for v3, so a dataset whose info.json declares 6 episodes while its index lists
+  thousands is still spot-checked, not downloaded whole.
 
 ## 0.1.2 (2026-11-19)
 

@@ -17,6 +17,43 @@ class Severity(IntEnum):
         return self.name.lower()
 
 
+# What kind of problem each code reports, for programs that read the JSON report (README, "Kinds of problem").
+PROBLEMS: dict[str, str] = {
+    code: kind
+    for kind, codes in {
+        "missing_values": "NONFINITE_VALUES TIMESTAMP_NONFINITE",
+        "lost_rows": "DROPPED_FRAMES FRAME_INDEX_GAP FRAME_INDEX_OFFSET EPISODE_LENGTH_MISMATCH FRAME_COUNT_MISMATCH "
+        "EPISODE_COUNT_MISMATCH EPISODE_INDEX_GAPS GLOBAL_INDEX_GAPS EMPTY_EPISODE NO_EPISODES EPISODE_TOO_SHORT "
+        "EPISODE_SHORT",
+        "repeated_rows": "FRAME_INDEX_DUPLICATE GLOBAL_INDEX_DUPLICATES REPEATED_ROWS DUPLICATE_EPISODE",
+        "clock": "TIMESTAMP_NONMONOTONIC TIMESTAMP_JITTER TIMESTAMP_DRIFT TIMESTAMP_OFFSET ROWS_OUT_OF_ORDER "
+        "FPS_MISMATCH FPS_MISSING NO_TIMESTAMPS STATE_LAG_OUTLIER",
+        "still_sensor": "STATE_FROZEN JOINT_FROZEN JOINT_DEAD",
+        "jump": "SENSOR_DROPOUT STATE_JUMP",
+        "full_turn": "ANGLE_WRAP",
+        "unit": "UNIT_MISMATCH",
+        "does_not_fit": "JOINT_SIGN_FLIPPED JOINTS_SWAPPED JOINT_OFFSET ROBOT_MISMATCH ROBOT_FILE_MISMATCH "
+        "NOT_JOINT_ANGLES SHAPE_MISMATCH FEATURE_MISSING TASK_INDEX_UNKNOWN",
+        "stored_speed": "SPEED_MISMATCH",
+        "copied": "STATE_COPIES_ACTION",
+        "position_limit": "POSITION_LIMIT POSITION_LIMIT_REACHED",
+        "speed_limit": "SPEED_LIMIT",
+        "effort_limit": "EFFORT_LIMIT",
+        "damaged_file": "DATA_FILE_UNREADABLE DATA_FILE_SKIPPED DATA_COLUMN_INVALID METADATA_INCOMPLETE OLD_FORMAT "
+        "LOADER_WARNING",
+        "no_motion": "DEAD_EPISODE NO_ACTIONS",
+        "failed_task": "FAILED_GRASP POLICY_OUTLIER",
+        "video": "VIDEO_MISSING VIDEO_UNREADABLE VIDEO_LENGTH_MISMATCH VIDEO_SEGMENT_OUT_OF_RANGE VIDEO_BLACK "
+        "VIDEO_OVEREXPOSED VIDEO_BLANK VIDEO_FROZEN VIDEO_FREEZE VIDEO_DROPPED_FRAMES VIDEO_DUPLICATE_FRAMES VIDEO_TIMESTAMPS_UNORDERED VIDEO_FPS_MISMATCH VIDEO_SHAPE_MISMATCH "
+        "VIDEO_ACTION_OFFSET",
+        "advice": "ACTION_SPIKE IDLE_PADDING GRIPPER_NEVER_ACTUATES JOINT_AT_LIMIT CALIBRATION_OFFSET EPISODE_LONG "
+        "REGRASP TASK_VAGUE TASK_EMPTY TASKS_MISSING EPISODE_TASK_EMPTY QUATERNION_FLIP",
+        "note": "STATE_LAG VIDEO_LAG PARTIAL_CHECK LIMITS_NOT_CHECKED TIMING_UNVERIFIED LEARNED_SKIPPED VIDEO_SKIPPED",
+    }.items()
+    for code in codes.split()
+}
+
+
 @dataclass
 class Finding:
     code: str
@@ -29,12 +66,18 @@ class Finding:
     scored_as: Severity | None = None
 
     @property
+    def problem(self) -> str:
+        """The kind of problem, one of the values of PROBLEMS."""
+        return str(self.details.get("problem") or PROBLEMS.get(self.code, "other"))
+
+    @property
     def weighs(self) -> Severity:
         return max(self.severity, self.scored_as or self.severity)
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["severity"] = self.severity.label
+        d["problem"] = self.problem
         if self.scored_as is None:
             del d["scored_as"]
         else:
