@@ -13,6 +13,16 @@ from . import Config
 E, W, I = Severity.ERROR, Severity.WARNING, Severity.INFO
 
 
+def clock_wobble(dt: np.ndarray) -> float:
+    """How far a recording's rate can be off by the wobble of its clock alone, as a fraction of the rate:
+    by chance from step to step, and from slow swings, seen in how much its quarters differ."""
+    if len(dt) < 8:
+        return 1.0
+    mean = float(np.mean(dt))
+    quarters = [float(np.mean(q)) for q in np.array_split(dt, 4)]
+    return max(4.0 * float(np.std(dt)) / np.sqrt(len(dt)), 3.0 * float(np.std(quarters))) / max(mean, 1e-12)
+
+
 def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
     fps = ds.fps
     for ep in ds.episodes:
@@ -103,10 +113,9 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             actual = ts[-1] - ts[0]
             drift = actual - expected
             # Stamps written by a program are perfectly even, so even a small difference in rate shows. A real
-            # clock wobbles, and its steps add up to some drift by chance.
-            wobble = float(np.std(dt))
-            even = n >= 20 and wobble < 0.01 * period and abs(drift) > cfg.rate_tol * expected
-            if abs(drift) > max(cfg.drift_frames * period, 4.0 * wobble * np.sqrt(n - 1)) or even:
+            # clock wobbles, and that adds up to some drift by itself.
+            even = n >= 20 and float(np.std(dt)) < 0.01 * period and abs(drift) > cfg.rate_tol * expected
+            if abs(drift) > max(cfg.drift_frames * period, clock_wobble(dt) * expected) or even:
                 yield Finding(
                     "TIMESTAMP_DRIFT",
                     W,

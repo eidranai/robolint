@@ -14,6 +14,7 @@ from ..robot import Joint
 from . import Config
 from .signals import KEYS, _as2d, _names, _runs, _width
 from .state import DEG, EFFORT_KEY, HAND, _list, aligned_columns
+from .timing import clock_wobble
 
 E, W, I = Severity.ERROR, Severity.WARNING, Severity.INFO
 STATE = KEYS[1]
@@ -100,7 +101,7 @@ def _rates(ds: Dataset, want: float) -> Iterator[Finding]:
         wobble = float(np.std(dt)) / usual
         rate = 1.0 / float(np.mean(dt))
         # Stamps written by a program are even, and any difference shows. A real clock wobbles a little.
-        if abs(rate / want - 1.0) > (0.003 if wobble < 0.01 else max(0.02, 4.0 * wobble / math.sqrt(len(dt)))):
+        if abs(rate / want - 1.0) > (0.003 if wobble < 0.01 else max(0.02, clock_wobble(dt))):
             off.append((ep.index, rate))
     if off and len(off) == judged:
         rate = float(np.median([r for _, r in off]))
