@@ -88,9 +88,15 @@ class Robot:
             if len(hits) != 1:
                 hits = [i for i, n in enumerate(plain) if n == plain_name(j.name)]
             out.append(hits[0] if len(hits) == 1 else None)
-        if not any(i is not None for i in out) and len(self.joints) == width:
-            return list(range(width))
-        return out
+        if any(i is not None for i in out):
+            return out
+        # Recordings without names: joint_0, joint_1, ... are the dimensions, even when the state holds more
+        nums = [re.fullmatch(r"joint_(\d+)", j.name.strip().lower()) for j in self.joints]
+        if all(nums):
+            at = [int(m[1]) for m in nums if m]
+            if len(set(at)) == len(at) and max(at, default=0) < width:
+                return list(at)
+        return list(range(width)) if len(self.joints) == width else out
 
 
 def plain_name(name: str) -> str:
