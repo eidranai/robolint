@@ -177,7 +177,7 @@ acting on, but no fault. Advice that costs score says so in `scored_as`.
 | `no_motion` | nothing is commanded, or no commands were recorded | `DEAD_EPISODE`, `NO_ACTIONS` |
 | `failed_task` | the demonstration likely failed | `FAILED_GRASP`, `POLICY_OUTLIER` |
 | `video` | something is wrong with a camera | all `VIDEO_...` codes |
-| `advice` | training advice, not a fault (info) | `ACTION_SPIKE`, `IDLE_PADDING`, `GRIPPER_NEVER_ACTUATES`, `JOINT_AT_LIMIT`, `CALIBRATION_OFFSET`, `QUATERNION_FLIP`, `TASK_EMPTY`, `TASK_VAGUE`, ... |
+| `advice` | training advice, not a fault (info) | `ACTION_SPIKE`, `IDLE_PADDING`, `GRIPPER_NEVER_ACTUATES`, `JOINT_AT_LIMIT`, `CALIBRATION_OFFSET`, `ROTATION_WRAP`, `TASK_EMPTY`, `TASK_VAGUE`, ... |
 | `note` | for reference (info) | `STATE_LAG`, `VIDEO_LAG`, `LIMITS_NOT_CHECKED`, `PARTIAL_CHECK`, ... |
 
 How the sensor checks decide: a joint is only compared with its command on a robot whose joints clearly

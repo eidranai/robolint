@@ -178,9 +178,26 @@ def test_a_change_of_sign_of_a_rotation_is_a_note_not_a_jump(tmp_path):
             ep[STATE][:, 3:] = q
 
     r = lint(make(tmp_path / "ds", change, names=names))
-    flips = [f for f in r.findings if f.code == "QUATERNION_FLIP"]
+    flips = [f for f in r.findings if f.code == "ROTATION_WRAP"]
     assert len(flips) == 6 and all(f.severity == Severity.INFO for f in flips)
     assert not [f for f in r.findings if f.code == "STATE_JUMP"]
+
+
+def test_a_rotation_written_another_way_is_a_note_not_a_jump(tmp_path):
+    names = ["ee.x", "ee.y", "ee.z", "ee.rx", "ee.ry", "ee.rz", "gripper.pos"]
+
+    def change(eps):
+        for ep in eps:
+            n = len(ep["index"])
+            axis = np.array([0.6, 0.0, 0.8])
+            angle = np.linspace(2.0, 4.2, n)  # passes half a turn, where a rotation vector turns to its other side
+            angle = np.where(angle > np.pi, angle - 2 * np.pi, angle)
+            ep[STATE][:, 3:6] = angle[:, None] * axis
+
+    r = lint(make(tmp_path / "ds", change, names=names))
+    notes = [f for f in r.findings if f.code == "ROTATION_WRAP"]
+    assert len(notes) == 6 and all(f.severity == Severity.INFO for f in notes)
+    assert not [f for f in r.findings if f.code in ("STATE_JUMP", "ANGLE_WRAP")]
 
 
 @pytest.mark.parametrize("what, text", [("zero", "always 0"), ("degrees", "degrees against radians")])

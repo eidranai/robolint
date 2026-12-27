@@ -33,6 +33,8 @@ NOT_ANGLE = re.compile(
     re.I,
 )
 HAND = re.compile(r"(grip|finger|thumb|hand|claw|jaw|effector|pinch|suction)", re.I)  # meets objects: may stall or shut
+# The orientation of a hand or camera in space, as angles or a rotation vector: it may be written several ways.
+TILT = re.compile(r"(^|[._])(r[xyz]|w[xyz]|roll|pitch|yaw|rot(ation)?_?[xyz])(\.pos)?$", re.I)
 JOINT_NAME = re.compile(r"(joint|shoulder|elbow|wrist|forearm|waist|hip|knee|ankle|flex|(^|[._])j\d)", re.I)
 SPEED_KEY = re.compile(r"(^|[._/])(joint_?)?(vel|velocity|velocities|qvel|dq)([._]|$)", re.I)
 EFFORT_KEY = re.compile(r"(^|[._/])(joint_?|arm_?)?(eff|effort|efforts|torque|torques|tau)([._]|$)", re.I)
@@ -70,6 +72,7 @@ class _Dims:
     turn: np.ndarray  # a full turn in the dimension's unit (0 when it is not an angle)
     need: int = 8  # frames a reading must stand still to be looked at
     quats: list[int] = field(default_factory=list)  # first dimension of each rotation (quaternion) in the state
+    tilt: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))  # angles of a rotation in space, not of a joint
     a_rng: np.ndarray = field(default_factory=lambda: np.zeros(0))
     eps: list[_Episode] = field(default_factory=list)
     step: np.ndarray = field(default_factory=lambda: np.zeros(0))
@@ -106,22 +109,17 @@ def _numbered(names: list[str]) -> bool:
     return all(m) and len({x.group(1) for x in m if x}) == 1
 
 
-def _is_angle_unit(ds: Dataset, names: list[str], st: DimStats) -> np.ndarray:
-    """A full turn per dimension: 2 pi or 360, by the declared unit, the name, or how large the values are."""
-    turn = np.zeros(len(st.rng))
-    ok = np.array([not NOT_ANGLE.search(n) for n in names], bool)
+def _turns(names: list[str], st: DimStats, tilt: np.ndarray) -> np.ndarray:
+    """A full turn per dimension: 2 pi or 360, by the name or how large the values are. 0 for what is no angle."""
+    turn = np.zeros(len(names))
     big = np.maximum(np.abs(st.lo), np.abs(st.hi))
-    arm = ok & ~st.gripper_mask() & st.active
-    deg = bool(arm.any() and np.max(big[arm]) > 4 * math.pi)
-    for j, n in enumerate(names):
-        if ok[j]:
-            turn[j] = (
-                2 * math.pi
-                if n.lower().endswith("rad")
-                else 360.0
-                if deg or re.search(r"[._]deg$", n.lower())
-                else 2 * math.pi
-            )
+    joint = np.array([not NOT_ANGLE.search(n) for n in names], bool)
+    for group in (joint & ~tilt, tilt):
+        arm = group & ~st.gripper_mask() & st.active
+        deg = bool(arm.any() and np.max(big[arm]) > 4 * math.pi)
+        for j in np.flatnonzero(group):
+            n = names[j].lower()
+            turn[j] = 360.0 if n.endswith("deg") or (deg and not n.endswith("rad")) else 2 * math.pi
     return turn
 
 
@@ -206,13 +204,17 @@ def _prepare(ds: Dataset, cfg: Config) -> _Dims | None:
     else:
         pair = np.full(len(names), -1)
     grip = st.gripper_mask() | np.array([bool(HAND.search(n)) for n in names], bool)
+    if not ds.feature_names(STATE) and len(names) == 14 and "aloha" in str(ds.info.get("robot_type")).lower():
+        grip[[6, 13]] = True  # ALOHA's own order: six joints and a gripper per arm
+    tilt = np.array([bool(TILT.search(n)) for n in names], bool)
     d = _Dims(
         names=names,
         st=st,
         pair=pair,
         gripper=grip,
         skip=~st.active | st.discrete | grip,
-        turn=_is_angle_unit(ds, names, st),
+        turn=_turns(names, st, tilt),
+        tilt=tilt,
         a_rng=np.zeros(0) if a_st is None else a_st.rng,
         need=max(6, int(round(0.25 * (ds.fps or 30.0)))),
         quats=_quaternions(ds, len(names)),
@@ -495,6 +497,8 @@ def _odd_recordings(d: _Dims, follow: np.ndarray) -> Iterator[Finding]:
     mid = np.stack([np.maximum(np.abs(e.lo), np.abs(e.hi))[js] for e in d.eps])
     lo, hi = np.stack([e.lo[js] for e in d.eps]), np.stack([e.hi[js] for e in d.eps])
     for i, e in enumerate(d.eps):
+        if np.all((e.hi - e.lo)[js] < 0.01 * d.rng[js]):
+            continue  # it never moves at all, which other checks report
         rest = np.arange(n) != i
         other = np.median(mid[rest], axis=0)
         use = (other > 1e-6) & (mid[i] > 1e-6)
@@ -783,29 +787,32 @@ def _events(
             {"joints": names, "frame": b, "frames": q - b},
         )
 
-    for q in d.quats:
-        x = ds.episodes[e.pos].frames[STATE][:, q : q + 4].astype(np.float64)
-        flips = int(np.count_nonzero(np.sum(x[1:] * x[:-1], axis=1) < 0))
-        if flips:
-            yield Finding(
-                "QUATERNION_FLIP",
-                I,
-                f"the rotation in '{d.names[q]}' and the next three changes sign {flips} time{'s' if flips > 1 else ''}: the same "
-                "rotation written another way, but a jump for a network. Keep one sign",
-                e.index,
-                {"first_dim": d.names[q], "flips": flips},
-            )
+    # The same rotation written another way: not a fault, but a jump for a network.
+    other = _rewritten(ds, e, s, step, d)
+    if other:
+        names = [d.names[j] for j in other]
+        at = min(int(r[0]) for r in other.values())
+        yield Finding(
+            "ROTATION_WRAP",
+            I,
+            f"from frame {at + 1}, the rotation in {_list(names)} is written another way (the opposite sign, or a full turn "
+            "away): the same rotation, but a jump for a network. Keep one form",
+            e.index,
+            {"dims": names, "frame": at + 1, "times": max(len(r) for r in other.values())},
+        )
 
     # Steps no joint makes: a full turn at once, or a jump far beyond its usual speed.
     turned, jumped = {}, {}
     for j in np.flatnonzero(use):
-        if d.turn[j]:
+        told_here = set((other[int(j)] + 1).tolist()) if int(j) in other else set()
+        if d.turn[j] and not d.tilt[j]:
             t = np.flatnonzero(np.abs(step[:, j] - d.turn[j]) < 0.03 * d.turn[j])
             if len(t):
                 turned[j] = int(t[0]) + 1
         big = np.flatnonzero(step[:, j] > max(8 * norm[j], 0.06 * d.rng[j], d.turn[j] / 240.0))
         for t in big[:50]:
-            if int(t) + 1 not in told and j not in turned and _alone(ds_[:, j], int(t)):
+            row = int(t) + 1
+            if row not in told and row not in told_here and j not in turned and _alone(ds_[:, j], int(t)):
                 jumped[j] = int(t) + 1
                 break
     if turned:
@@ -828,6 +835,33 @@ def _events(
             e.index,
             {"joints": names, "frame": at},
         )
+
+
+def _rewritten(ds: Dataset, e: _Episode, s: np.ndarray, step: np.ndarray, d: _Dims) -> dict[int, np.ndarray]:
+    """Rotation dimensions and the steps at which the rotation is written another way: a quaternion that
+    changes sign, an angle that goes round, or a rotation vector that turns to its other side."""
+    out: dict[int, np.ndarray] = {}
+    raw = ds.episodes[e.pos].frames[STATE]
+    for q in d.quats:
+        x = raw[:, q : q + 4].astype(np.float64)
+        at = np.flatnonzero(np.sum(x[1:] * x[:-1], axis=1) < 0)
+        if len(at):
+            out.update({j: at for j in range(q, q + 4)})
+    for j in np.flatnonzero(d.tilt & (d.turn > 0)):
+        at = np.flatnonzero(np.abs(step[:, j] - d.turn[j]) < 0.05 * d.turn[j])
+        if len(at):
+            out[int(j)] = at
+    for j in range(len(d.names) - 2):
+        if not np.all(d.tilt[j : j + 3]):
+            continue
+        v = s[:, j : j + 3]
+        size = np.linalg.norm(v[:-1], axis=1)
+        flip = v[:-1] * (1.0 - d.turn[j] / np.maximum(size, 1e-9))[:, None]
+        moved = np.linalg.norm(v[1:] - v[:-1], axis=1)
+        at = np.flatnonzero((moved > d.turn[j] / 4) & (np.linalg.norm(v[1:] - flip, axis=1) < 0.3 * moved))
+        if len(at):
+            out.update({k: at for k in range(j, j + 3)})
+    return out
 
 
 def _alone(change: np.ndarray, t: int, around: int = 4, times: float = 4.0) -> bool:

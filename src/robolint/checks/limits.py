@@ -252,8 +252,11 @@ def _efforts(ds: Dataset, eps: list[int], pairs, names: list[str]) -> Iterator[F
         if not peak:
             continue
         ratio = np.array([max(p[i] for p in peak.values()) / limit[i] for _, i in cols])
+        ratio = ratio[ratio > 0]
+        if not len(ratio):
+            continue
         middle = float(np.median(ratio))
-        if middle > 20.0 or 0.0 < middle < 1.0 / 300.0:
+        if (middle > 5.0 and ratio.max() > 20.0) or ratio.max() < 1.0 / 300.0:
             yield Finding(
                 "UNIT_MISMATCH",
                 E,

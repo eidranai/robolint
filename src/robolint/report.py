@@ -87,7 +87,7 @@ HELP: dict[str, str] = {
     "JOINT_FROZEN": "A joint's reading stops changing while the robot moves on: a stalled encoder or bus.",
     "JOINT_DEAD": "A joint's reading never changes although it is commanded to move: its sensor is not recorded.",
     "ANGLE_WRAP": "An angle jumps by a full turn. Unwrap it, or the policy sees a jump that never happened.",
-    "QUATERNION_FLIP": "The same rotation written with the opposite sign. Keep one sign, or it looks like a jump to a network.",
+    "ROTATION_WRAP": "The same rotation written another way: opposite sign, or a full turn away. Keep one form, or it looks like a jump to a network.",
     "JOINT_SIGN_FLIPPED": "One joint moves the opposite way to its command: a sign is wrong in the recording or the driver.",
     "JOINTS_SWAPPED": "Two joints follow each other's commands: their columns or names are swapped.",
     "JOINT_OFFSET": "One joint reads a constant distance away from its command: its zero is off. Recalibrate it.",
