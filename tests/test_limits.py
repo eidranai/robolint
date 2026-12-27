@@ -213,3 +213,15 @@ def test_a_fast_move_below_the_speed_limit_is_sound(tmp_path):
 
     root = make(tmp_path / "ds", quick)
     assert told(lint(root, robot=robot_file(tmp_path / "robot.json"))) == []
+
+
+def test_numbered_joints_describe_a_state_without_names(tmp_path):
+    """joint_0, joint_1, ... name the dimensions of a recording that names none, even when the state holds more."""
+    from robolint.robot import Joint, Robot
+
+    robot = Robot(joints=tuple(Joint(f"joint_{i}") for i in range(6)))
+    assert robot.match([], 14) == [0, 1, 2, 3, 4, 5]
+    assert Robot(joints=(Joint("joint_3"), Joint("joint_1"))).match([], 7) == [3, 1]
+    assert Robot(joints=(Joint("joint_1"), Joint("joint_2"))).match([], 2) == [0, 1]  # counted from 1
+    assert Robot(joints=(Joint("joint_9"),)).match([], 7) == [None]
+    assert robot.match([f"joint_{i}" for i in (5, 4, 3, 2, 1, 0)], 6) == [5, 4, 3, 2, 1, 0]
