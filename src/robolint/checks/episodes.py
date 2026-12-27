@@ -72,7 +72,11 @@ def _signature(a: np.ndarray, lo: np.ndarray, rng: np.ndarray) -> np.ndarray:
 
 
 def _duplicates(ds: Dataset, cfg: Config) -> Iterator[Finding]:
-    st = dataset_stats(ds, "action", cfg)
+    key = "action"
+    st = dataset_stats(ds, key, cfg)
+    if st is None:  # a robot's log without commands: compare what was measured
+        key = "observation.state"
+        st = dataset_stats(ds, key, cfg)
     if st is None:
         return
     act = st.active
@@ -81,7 +85,7 @@ def _duplicates(ds: Dataset, cfg: Config) -> Iterator[Finding]:
     rng = np.where(act, st.rng, 1.0)
     eps, sigs, lens = [], [], []
     for ep in ds.episodes:
-        a = ep.frames.get("action")
+        a = ep.frames.get(key)
         if a is None or ep.length < 4:
             continue
         a2 = a.reshape(-1, 1) if a.ndim == 1 else a
@@ -119,7 +123,7 @@ def _duplicates(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             yield Finding(
                 "DUPLICATE_EPISODE",
                 W,
-                f"actions are nearly identical to episode {eps[i]}: a duplicated recording, or a scripted demo "
+                f"{'actions' if key == 'action' else 'readings'} are nearly identical to episode {eps[i]}: a duplicated recording, or a scripted demo "
                 "repeated with the same setup",
                 eps[j],
                 {"duplicate_of": eps[i], "mean_abs_diff": round(float(dist[list(cand).index(j)]), 5)},

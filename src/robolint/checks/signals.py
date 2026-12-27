@@ -346,6 +346,14 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
                         "actions change but the measured state never does: the follower robot was likely disconnected or not recording",
                         ep.index,
                     )
+                elif state_frozen and a_st is None and len(ds.episodes) > 1:
+                    yield Finding(
+                        "STATE_FROZEN",
+                        E,
+                        "the measured state never changes in this episode, in the others it does: the sensors were "
+                        "likely disconnected or not recording",
+                        ep.index,
+                    )
                 elif not state_frozen and not corrupt and a_st is not None and clean.get("action"):
                     a = _as2d(ep.frames["action"]).astype(np.float64)
                     if not action_dead and a.shape[1] == len(a_st.rng):

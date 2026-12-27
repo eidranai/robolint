@@ -13,7 +13,7 @@ from ..findings import Finding, Severity
 from ..robot import Joint
 from . import Config
 from .signals import KEYS, _as2d, _names, _runs, _width
-from .state import DEG, EFFORT_KEY, _list, aligned_columns
+from .state import DEG, EFFORT_KEY, HAND, _list, aligned_columns
 
 E, W, I = Severity.ERROR, Severity.WARNING, Severity.INFO
 STATE = KEYS[1]
@@ -146,7 +146,8 @@ def _positions(ds: Dataset, pos: int, pairs, names: list[str], fps: float) -> It
     for j, i in pairs:
         x = s[:, i]
         span = (j.upper - j.lower) if j.lower is not None and j.upper is not None else _size(j) or 1.0
-        tol = 1e-6 * max(1.0, _size(j) or 1.0) + 1e-5 * span
+        # Sensor noise at a hard stop is not a broken limit, and a gripper sits at one all the time.
+        tol = 1e-6 * max(1.0, _size(j) or 1.0) + (0.01 if HAND.search(names[i]) else 5e-4) * span
         for bound, sign in ((j.upper, 1.0), (j.lower, -1.0)):
             if bound is None:
                 continue
@@ -159,7 +160,7 @@ def _positions(ds: Dataset, pos: int, pairs, names: list[str], fps: float) -> It
                     far |= m > 0.05 * span
                     if m / span > worst[1]:
                         worst = (names[i], m / span, float(x[int(np.nanargmax(past))]), f"{bound:.4g}")
-                elif "grip" not in names[i].lower():
+                elif not HAND.search(names[i]):
                     at = [(b, q) for b, q in _runs(np.abs(past) <= tol) if q - b >= max(3, int(0.1 * fps))]
                     if at:
                         b, q = max(at, key=lambda r: r[1] - r[0])
@@ -196,7 +197,8 @@ def _speeds(ds: Dataset, pos: int, pairs, names: list[str], fps: float | None) -
         # Over a gap the joint had longer to move: never call it faster than either clock says.
         gaps = np.diff(ts.astype(np.float64))
         dt = np.where((gaps > dt) & (gaps < 1e4 * dt), gaps, dt)
-    v = np.abs(np.diff(s, axis=0)) / dt[:, None]
+    step = np.abs(np.diff(s, axis=0))
+    v = step / dt[:, None] / held_rows(step)
     out, worst = [], ("", 0.0, 0.0, 0.0, 0)
     for j, i in pairs:
         if not j.max_speed:
@@ -216,6 +218,18 @@ def _speeds(ds: Dataset, pos: int, pairs, names: list[str], fps: float | None) -
             ep.index,
             {"joints": out, "frame": worst[4], "times_limit": round(worst[1], 3)},
         )
+
+
+def held_rows(step: np.ndarray) -> np.ndarray:
+    """How many rows each reading is usually held for while the joint moves: 1 for a sensor that is read in
+    every row, 2 for one read at half the rate, whose steps then cover two rows."""
+    out = np.ones(step.shape[1])
+    for j in range(step.shape[1]):
+        gap = np.diff(np.flatnonzero(step[:, j]))
+        gap = gap[gap <= 6]
+        if len(gap) >= 20:
+            out[j] = max(1.0, np.quantile(gap, 0.25))
+    return out
 
 
 def _efforts(ds: Dataset, eps: list[int], pairs, names: list[str]) -> Iterator[Finding]:

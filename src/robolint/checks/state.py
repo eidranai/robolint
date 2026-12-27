@@ -83,6 +83,8 @@ def pair_dims(s_names: list[str], a_names: list[str], ds_w: int, da_w: int, name
     """The action dimension that commands each state dimension: the same name, or the same place when
     both have as many dimensions and the names cannot tell. -1 where there is none."""
     out = np.full(ds_w, -1)
+    if named and ds_w != da_w and _numbered(s_names) and _numbered(a_names):
+        return out  # 'joint_3' of 54 and 'joint_3' of 36 need not be the same joint
     if named:
         for a_list, s_list in (
             (a_names, s_names),
@@ -96,6 +98,12 @@ def pair_dims(s_names: list[str], a_names: list[str], ds_w: int, da_w: int, name
     if ds_w == da_w:
         out = np.arange(ds_w)
     return out
+
+
+def _numbered(names: list[str]) -> bool:
+    """Names that only count: joint_0, joint_1, joint_2, ..."""
+    m = [re.fullmatch(r"(.*?)[\[_.]?(\d+)\]?", n) for n in names]
+    return all(m) and len({x.group(1) for x in m if x}) == 1
 
 
 def _is_angle_unit(ds: Dataset, names: list[str], st: DimStats) -> np.ndarray:
@@ -671,6 +679,9 @@ def _events(
     norm = np.maximum(d.step, 0.002 * d.rng)
     use = ~d.skip
     told: set[int] = set()  # rows whose jump is already explained
+    # The smallest step a sensor can tell: one count of a coarse encoder is not a jump.
+    count = np.min(np.where(step > 0, step, np.inf), axis=0)
+    norm = np.maximum(norm, np.where(np.isfinite(count), count, 0.0))
 
     # A stretch of rows that repeats the rows just before it, although the robot was moving.
     for b, k, m in _repeats(s, use, d):
@@ -750,7 +761,7 @@ def _events(
                 )
                 # Pressed against the end of its travel, a joint stands still honestly.
                 pressed = (v >= d.st.hi[j] - edge and c.max() > v) or (v <= d.st.lo[j] + edge and c.min() < v)
-                hit = far > max(2.5 * known, least) and not pressed
+                hit = far > max(2.5 * known, least, 3 * norm[j]) and not pressed
             elif not hit and q == n and len(others) >= 2:
                 # No command to go by: still to the end, for much longer than ever before while the rest moves.
                 known = max(int(x.rest[j]) for x in others)

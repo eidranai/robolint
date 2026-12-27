@@ -9,7 +9,6 @@ from robolint.cli import main
 
 from .synth import make_dataset
 
-
 ADVICE = {"ACTION_SPIKE", "IDLE_PADDING", "JOINT_AT_LIMIT", "GRIPPER_NEVER_ACTUATES"}
 
 
