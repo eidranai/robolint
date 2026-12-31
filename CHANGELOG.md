@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (2026-12-30)
+
+Made for teams that run it every day.
+
+### Added
+- **`robolint watch FOLDER`** judges every new recording as it lands (ROS 2 bags or a LeRobot dataset): KEEP, LOOK or
+  RECORD AGAIN, with the reason. `--log` keeps the verdicts.
+- **`robolint.toml`**: one set of rules for the team, with `[[accept]]` for findings the team lives with. They leave the
+  score but stay in every report, with their reason.
+- **`--baseline REPORT.json`** compares with an earlier report, and `--fail-on-new` stops only on new errors.
+- **GitHub Action** (`uses: maxmccutcheon59/robolint@v0.3.0`), `--github` notes and `--junit FILE` for other build servers.
+- **Known arms**: `--robot fr3`, `panda`, `ur3e`, `ur5e` and `ur10e` need no file. Columns that cannot be the arm's joint
+  angles, such as the position of the hand, are recognized and not judged.
+
 ## 0.2.0 (2026-12-27)
 
 ### Added

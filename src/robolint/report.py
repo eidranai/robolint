@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import TextIO
 
@@ -160,6 +161,11 @@ def write_text(
                 w(c(f"           {HELP[code]}\n", _DIM))
     else:
         w(c("\n  No issues found.\n", _BOLD))
+
+    if r.accepted:
+        w(c("\n  Accepted (not counted)\n", _BOLD))
+        for (code, why), n in Counter((f.code, why) for f, why in r.accepted).most_common():
+            w(f"  {code:<26} {n} time{'s' if n != 1 else ''}: {why}\n")
 
     ds_f = r.dataset_findings
     if ds_f:

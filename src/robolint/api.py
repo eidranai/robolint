@@ -25,6 +25,7 @@ class Result:
     seconds: float
     extra: dict[str, Any] = field(default_factory=dict)
     weights: ScoreWeights = field(default_factory=ScoreWeights)
+    accepted: list[tuple[Finding, str]] = field(default_factory=list)  # left out of the score, with the reason why
 
     @property
     def dataset_findings(self) -> list[Finding]:
@@ -76,14 +77,15 @@ class Result:
             "issues": [{"code": c, "severity": s.label, "affected": n} for c, s, n in self.code_counts()],
             "episode_scores": {str(k): v for k, v in sorted(self.scores.episode_scores.items())},
             "findings": [f.to_dict() for f in self.findings],
+            **({"accepted": [f.to_dict() | {"reason": why} for f, why in self.accepted]} if self.accepted else {}),
             "seconds": round(self.seconds, 2),
             **({"ros2": self.extra["ros2"] | {"episode_bags": self.episode_sources()}} if "ros2" in self.extra else {}),
         }
 
-    def episode_sources(self) -> dict[str, str]:
-        """Episode -> the bag it came from, for datasets read from ROS 2 bags."""
+    def episode_sources(self, converted: bool = False) -> dict[str, str]:
+        """Episode -> the bag it came from, for datasets read from ROS 2 bags (or `converted` from them before)."""
         store = self.dataset.root / "meta" / "episodes"
-        if "ros2" not in self.extra or not store.is_dir():
+        if ("ros2" not in self.extra and not converted) or not store.is_dir():
             return {}
         import pyarrow.parquet as pq
 
@@ -178,6 +180,8 @@ def lint(
 
         errs = {f.episode for f in findings if f.episode is not None and f.severity >= Severity.ERROR}
         findings.extend(learned_check.check(ds, errs, learned_threshold, learned_top))
+    accepted = [(f, next((a.reason for a in cfg.accept if a.covers(f)), None)) for f in findings]
+    findings = [f for f, why in accepted if why is None]
     findings.sort(key=lambda f: (f.episode if f.episode is not None else -1, -int(f.weighs), f.code))
     scores = score(findings, [ep.index for ep in ds.episodes], cfg.score_weights)
     return Result(
@@ -189,4 +193,5 @@ def lint(
         seconds=time.perf_counter() - t0,
         extra=extra,
         weights=cfg.score_weights,
+        accepted=[(f, why) for f, why in accepted if why is not None],
     )
