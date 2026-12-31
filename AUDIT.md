@@ -11,7 +11,7 @@ Robot data is expensive to collect and easy to get subtly wrong. None of the pro
 Every finding is browsable per dataset on the [robolint Space](https://huggingface.co/spaces/maxmccutcheon59/robolint), which can also check any public LeRobot dataset right in your browser (experimental). Every number here is reproducible with the command-line tool:
 
 ```bash
-pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint.git"
+pip install "robolint[all] @ git+https://github.com/eidranai/robolint.git"
 robolint audit --from-file datasets.txt --out audit
 ```
 
@@ -89,6 +89,6 @@ The simulation datasets (PushT, ALOHA sim, LIBERO with 1,693 episodes) came back
 
 robolint checks timing (dropped frames, timestamps), actions and state (dead episodes, disconnected followers, glitches, idle padding, joint limits), episode structure (false starts, duplicates, metadata consistency) and, optionally, camera streams. Video was not checked in this audit. Every check is tested against synthetic datasets with injected faults, and this audit itself surfaced three false positives (sample-and-hold controllers, binary gripper commands, and an arm resting on its stop) that were fixed before these numbers were produced.
 
-Thresholds are judgment calls, so findings are a starting point for review, not a verdict. If you maintain one of these datasets and think a finding is wrong, please [open an issue](https://github.com/maxmccutcheon59/robolint/issues).
+Thresholds are judgment calls, so findings are a starting point for review, not a verdict. If you maintain one of these datasets and think a finding is wrong, please [open an issue](https://github.com/eidranai/robolint/issues).
 
 *Audit by Max McCutcheon. Contact: max@eidran.com.*

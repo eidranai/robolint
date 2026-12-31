@@ -75,4 +75,4 @@ robolint check ./my_dataset --fail-under 85    # exits with 1 when the score is 
 - Say which episodes were checked and whether the videos were.
 
 Made by [Eidran](https://eidran.com/robolint). Source and full docs:
-[github.com/maxmccutcheon59/robolint](https://github.com/maxmccutcheon59/robolint).
+[github.com/eidranai/robolint](https://github.com/eidranai/robolint).

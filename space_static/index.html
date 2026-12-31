@@ -36,7 +36,7 @@ code{background:var(--code);border-radius:4px;padding:1px 5px;font-size:13px}
 <main>
   <h1>robolint</h1>
   <p class="muted">Quality checks for robot learning datasets in <a href="https://github.com/huggingface/lerobot">LeRobot</a> format: dropped frames, dead episodes, teleop glitches, failed grasps, merged recordings, broken metadata.
-  <a href="https://github.com/maxmccutcheon59/robolint">GitHub</a> · <a href="https://github.com/maxmccutcheon59/robolint/blob/main/AUDIT.md">Audit write-up</a></p>
+  <a href="https://github.com/eidranai/robolint">GitHub</a> · <a href="https://github.com/eidranai/robolint/blob/main/AUDIT.md">Audit write-up</a></p>
   <p class="muted">About the failed-grasp checks (<code>FAILED_GRASP</code>, <code>REGRASP</code>): we haven't yet measured how many real failed demonstrations they miss, and they only check grippers named "gripper" (a dimension whose name contains "gripper" in both <code>action</code> and <code>observation.state</code>).</p>
 
   <div class="card" style="margin-top:18px">
@@ -55,7 +55,7 @@ code{background:var(--code);border-radius:4px;padding:1px 5px;font-size:13px}
   </div>
 
   <h2>Check another dataset <span class="badge">experimental</span></h2>
-  <p class="muted">Runs robolint entirely in your browser with <a href="https://pyodide.org">Pyodide</a>: nothing is uploaded anywhere. The first run downloads the Python runtime (tens of MB). Camera checks are not available here. Large datasets can be slow; use quick mode or the <a href="https://github.com/maxmccutcheon59/robolint#usage">command-line tool</a>.</p>
+  <p class="muted">Runs robolint entirely in your browser with <a href="https://pyodide.org">Pyodide</a>: nothing is uploaded anywhere. The first run downloads the Python runtime (tens of MB). Camera checks are not available here. Large datasets can be slow; use quick mode or the <a href="https://github.com/eidranai/robolint#usage">command-line tool</a>.</p>
   <div class="card">
     <div class="row">
       <input id="repo" type="text" placeholder="lerobot/svla_so100_sorting  or  owner/name/subfolder" aria-label="Dataset id" autocomplete="off" spellcheck="false">

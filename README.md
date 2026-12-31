@@ -1,12 +1,12 @@
 # robolint
 
-[![CI](https://github.com/maxmccutcheon59/robolint/actions/workflows/ci.yml/badge.svg)](https://github.com/maxmccutcheon59/robolint/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/maxmccutcheon59/robolint/blob/main/LICENSE)
+[![CI](https://github.com/eidranai/robolint/actions/workflows/ci.yml/badge.svg)](https://github.com/eidranai/robolint/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/eidranai/robolint/blob/main/LICENSE)
 
 **Quality checks for robot learning datasets.** Point it at any [LeRobot](https://github.com/huggingface/lerobot) dataset, local or on the Hugging Face Hub, or at your ROS 2 bags, and find out which episodes will quietly hurt your policy before you spend GPU hours training on them. Then get a clean, training-ready copy without them.
 
 ```bash
-pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint"   # 0.3.0; PyPI still has 0.1.2
+pip install "robolint[all] @ git+https://github.com/eidranai/robolint"   # 0.3.0; PyPI still has 0.1.2
 robolint check lerobot/svla_so101_pickplace --videos --html report.html
 robolint check lerobot/svla_so101_pickplace --export-clean ./pickplace_clean --trim-idle   # train on this
 robolint check ./bags/ --export-clean ./clean_lerobot                         # ROS 2 bags in, LeRobot out
@@ -33,9 +33,9 @@ robolint report: demo_ds
 
 *(Output from a test dataset with deliberately injected faults.)*
 
-**New: [What's broken in public robot learning data](https://github.com/maxmccutcheon59/robolint/blob/main/AUDIT.md)**, an audit of 18 public LeRobot datasets, and [audit #2](https://github.com/maxmccutcheon59/robolint/blob/main/AUDIT2.md), which covers 47 (8 of them re-checked from the first). Together: 57 different datasets and 14,580 episodes.
+**New: [What's broken in public robot learning data](https://github.com/eidranai/robolint/blob/main/AUDIT.md)**, an audit of 18 public LeRobot datasets, and [audit #2](https://github.com/eidranai/robolint/blob/main/AUDIT2.md), which covers 47 (8 of them re-checked from the first). Together: 57 different datasets and 14,580 episodes.
 
-[![Data quality scores for 18 public LeRobot datasets](https://raw.githubusercontent.com/maxmccutcheon59/robolint/main/docs/audit-scores.png)](https://github.com/maxmccutcheon59/robolint/blob/main/AUDIT.md)
+[![Data quality scores for 18 public LeRobot datasets](https://raw.githubusercontent.com/eidranai/robolint/main/docs/audit-scores.png)](https://github.com/eidranai/robolint/blob/main/AUDIT.md)
 
 **Try it in your browser:** the [robolint Space](https://huggingface.co/spaces/maxmccutcheon59/robolint) checks any public LeRobot dataset without installing anything (experimental; no camera checks).
 
@@ -128,7 +128,7 @@ for f in result.findings:
 The newest version, straight from this repository:
 
 ```bash
-pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint"
+pip install "robolint[all] @ git+https://github.com/eidranai/robolint"
 ```
 
 Install options: `robolint` (local datasets), `robolint[hub]` (Hub downloads), `robolint[video]` (camera checks), `robolint[ros2]` (ROS 2 bags), `robolint[all]`.
@@ -156,7 +156,7 @@ appends every verdict to a JSON Lines file. It only reads: nothing is sent to th
 ### On every change: GitHub Actions
 
 ```yaml
-- uses: maxmccutcheon59/robolint@main
+- uses: eidranai/robolint@main
   with:
     dataset: your-org/your-dataset     # or a folder in the repository
     baseline: robolint-baseline.json   # optional: only new errors stop the run
@@ -301,7 +301,7 @@ original exactly.
 ### Repair instead of delete: `--trim-idle`
 
 Long idle lead-ins and tails teach a policy to hesitate, but the rest of the episode is usually a
-good demonstration, and the [filtering study](https://github.com/maxmccutcheon59/robolint/blob/main/studies/filtering_bc/README.md)
+good demonstration, and the [filtering study](https://github.com/eidranai/robolint/blob/main/studies/filtering_bc/README.md)
 found that deleting such episodes does worse than keeping them. Add `--trim-idle` to cut the idle
 frames instead:
 
