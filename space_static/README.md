@@ -18,7 +18,7 @@ tags:
 
 Browse the results of an audit of 18 public LeRobot datasets, or try an experimental check of any public LeRobot dataset that runs entirely in your browser.
 
-Source, command-line tool and full write-up: https://github.com/maxmccutcheon59/robolint
+Source, command-line tool and full write-up: https://github.com/eidranai/robolint
 
 ## Updating this Space
 

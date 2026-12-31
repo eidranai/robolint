@@ -64,7 +64,7 @@ Full results for all 47 datasets: [audit2/summary.md](audit2/summary.md); per-da
 ## Reproduce it
 
 ```bash
-pip install "robolint[hub] @ git+https://github.com/maxmccutcheon59/robolint.git"
+pip install "robolint[hub] @ git+https://github.com/eidranai/robolint.git"
 robolint audit --from-file datasets-community.txt --max-episodes 300 --out audit2
 ```
 

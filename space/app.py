@@ -72,8 +72,8 @@ with gr.Blocks(title="robolint: robot dataset quality checker") as demo:
         "# robolint\n"
         "Find dropped frames, dead episodes, teleop glitches, and broken metadata in any public "
         "[LeRobot](https://github.com/huggingface/lerobot) dataset before you train on it.  \n"
-        "[GitHub](https://github.com/maxmccutcheon59/robolint) · "
-        "[Audit of 18 public datasets](https://github.com/maxmccutcheon59/robolint/blob/main/AUDIT.md) · "
+        "[GitHub](https://github.com/eidranai/robolint) · "
+        "[Audit of 18 public datasets](https://github.com/eidranai/robolint/blob/main/AUDIT.md) · "
         "camera checks and unlimited datasets: install the CLI from GitHub"
     )
     with gr.Row():

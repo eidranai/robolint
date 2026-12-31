@@ -19,4 +19,4 @@ tags:
 
 Check any public LeRobot dataset for dropped frames, dead episodes, teleop glitches, frozen state, duplicates and broken metadata, right in the browser.
 
-Source and CLI: https://github.com/maxmccutcheon59/robolint
+Source and CLI: https://github.com/eidranai/robolint

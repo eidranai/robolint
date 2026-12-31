@@ -40,9 +40,9 @@ dev = ["pytest>=8", "ruff>=0.5", "huggingface_hub>=0.23", "av>=12", "mcap>=1.1",
 robolint = "robolint.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/maxmccutcheon59/robolint"
-Repository = "https://github.com/maxmccutcheon59/robolint"
-Issues = "https://github.com/maxmccutcheon59/robolint/issues"
+Homepage = "https://github.com/eidranai/robolint"
+Repository = "https://github.com/eidranai/robolint"
+Issues = "https://github.com/eidranai/robolint/issues"
 
 [tool.hatch.version]
 path = "src/robolint/__init__.py"

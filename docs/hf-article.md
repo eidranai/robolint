@@ -1,18 +1,18 @@
 # What's broken in public robot learning data
 
-*An audit of 18 public LeRobot datasets (4,218 episodes, about 2.7 million frames) with [robolint](https://github.com/maxmccutcheon59/robolint). November 2026.*
+*An audit of 18 public LeRobot datasets (4,218 episodes, about 2.7 million frames) with [robolint](https://github.com/eidranai/robolint). November 2026.*
 
 Robot data is expensive to collect and easy to get subtly wrong. None of the problems below crash training. They quietly make a policy worse: episodes where the robot never moves, recordings stacked on top of each other, metadata that no longer matches the data. We ran robolint over 18 of the most-downloaded LeRobot datasets on the Hugging Face Hub to see how common these problems are.
 
 **Short version:** the simulation benchmarks are clean. Real-robot teleoperation data is where things break, including in official reference datasets, and 3 of the 8 community datasets have structural problems serious enough that we would not train on them as published.
 
-![Data quality scores for 18 public LeRobot datasets](https://raw.githubusercontent.com/maxmccutcheon59/robolint/main/docs/audit-scores.png)
+![Data quality scores for 18 public LeRobot datasets](https://raw.githubusercontent.com/eidranai/robolint/main/docs/audit-scores.png)
 
 Every finding is browsable per dataset on the [robolint Space](https://huggingface.co/spaces/maxmccutcheon59/robolint), which can also check any public LeRobot dataset right in your browser (experimental). Every number is reproducible with the command-line tool:
 
 ```bash
-pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint.git"
-git clone https://github.com/maxmccutcheon59/robolint && cd robolint
+pip install "robolint[all] @ git+https://github.com/eidranai/robolint.git"
+git clone https://github.com/eidranai/robolint && cd robolint
 robolint audit --from-file datasets.txt --out audit
 ```
 
@@ -39,7 +39,7 @@ robolint audit --from-file datasets.txt --out audit
 | lerobot/libero | 1,693 | 100 (A) | 0 | 2 minor glitches |
 | recast-robotics/rollout_dagger_r1_s2_b0_20260915_121327 | 10 | 100 (A) | 0 | none |
 
-An **error** means the episode is unusable for training as published. The score is a heuristic summary of how many issues were found and how serious they are, not a measure of usable data (see [scoring](https://github.com/maxmccutcheon59/robolint#scoring)). Video streams were not checked in this audit.
+An **error** means the episode is unusable for training as published. The score is a heuristic summary of how many issues were found and how serious they are, not a measure of usable data (see [scoring](https://github.com/eidranai/robolint#scoring)). Video streams were not checked in this audit.
 
 *Scores above are from robolint 0.1.x. The next release scores dataset-level problems differently: no grade changes, and five scores move (EPITECH-LILLE/eval_training 40.9, kmg0620/so101_bomb_pick_place_v1 52.4, jchandru08/so100_press_red_button 54.9, SO-101-robot-learning/so101_pick_place 71.1, imstevenpmwork/omx_sentry_1 80.8).*
 
@@ -90,6 +90,6 @@ The simulation datasets (PushT, ALOHA sim, LIBERO with 1,693 episodes) came back
 
 robolint checks timing (dropped frames, timestamps), actions and state (dead episodes, disconnected followers, glitches, idle padding, joint limits), episode structure (false starts, duplicates, metadata consistency) and, optionally, camera streams. Video was not checked in this audit. Every check is tested against synthetic datasets with injected faults, and this audit itself surfaced three false positives (sample-and-hold controllers, binary gripper commands, and an arm resting on its stop) that were fixed before these numbers were produced.
 
-Thresholds are judgment calls, so findings are a starting point for review, not a verdict. If you maintain one of these datasets and think a finding is wrong, please [open an issue](https://github.com/maxmccutcheon59/robolint/issues).
+Thresholds are judgment calls, so findings are a starting point for review, not a verdict. If you maintain one of these datasets and think a finding is wrong, please [open an issue](https://github.com/eidranai/robolint/issues).
 
 *Audit by Max McCutcheon. Contact: max@eidran.com.*
