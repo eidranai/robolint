@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (2026-12-30)
+## 0.3.0 (unreleased)
 
 Made for teams that run it every day.
 
