@@ -6,7 +6,7 @@
 **Quality checks for robot learning datasets.** Point it at any [LeRobot](https://github.com/huggingface/lerobot) dataset, local or on the Hugging Face Hub, or at your ROS 2 bags, and find out which episodes will quietly hurt your policy before you spend GPU hours training on them. Then get a clean, training-ready copy without them.
 
 ```bash
-pip install "robolint[all]"
+pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint"   # 0.3.0; PyPI still has 0.1.2
 robolint check lerobot/svla_so101_pickplace --videos --html report.html
 robolint check lerobot/svla_so101_pickplace --export-clean ./pickplace_clean --trim-idle   # train on this
 robolint check ./bags/ --export-clean ./clean_lerobot                         # ROS 2 bags in, LeRobot out
@@ -156,7 +156,7 @@ appends every verdict to a JSON Lines file. It only reads: nothing is sent to th
 ### On every change: GitHub Actions
 
 ```yaml
-- uses: maxmccutcheon59/robolint@v0.3.0
+- uses: maxmccutcheon59/robolint@main
   with:
     dataset: your-org/your-dataset     # or a folder in the repository
     baseline: robolint-baseline.json   # optional: only new errors stop the run
