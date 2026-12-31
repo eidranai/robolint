@@ -19,3 +19,29 @@ jobs:
       - run: ruff check src tests
       - run: ruff format --check src tests
       - run: pytest -q
+
+  action:  # the GitHub Action itself: it passes good data and stops on bad data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install numpy pyarrow av
+          python - <<'PY'
+          from pathlib import Path
+          from tests.synth import make_dataset
+          make_dataset(Path("good"))
+          make_dataset(Path("bad"), faults={2: ["dead"]})
+          PY
+      - uses: ./
+        with:
+          dataset: good
+      - id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          dataset: bad
+      - if: steps.bad.outcome != 'failure'
+        run: echo "the action let a broken recording through" && exit 1
