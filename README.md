@@ -10,6 +10,7 @@ pip install "robolint[all]"
 robolint check lerobot/svla_so101_pickplace --videos --html report.html
 robolint check lerobot/svla_so101_pickplace --export-clean ./pickplace_clean --trim-idle   # train on this
 robolint check ./bags/ --export-clean ./clean_lerobot                         # ROS 2 bags in, LeRobot out
+robolint watch ./bags/ --robot fr3                                            # a verdict on every new recording
 ```
 
 ```text
@@ -52,7 +53,7 @@ robolint finds them in seconds and tells you exactly which episodes to drop or f
 | **Actions & state** | NaN/inf values, dead episodes (robot never moves), frozen state (follower disconnected), teleop glitches (action spikes), idle lead-in/tail padding, gripper never actuating, **failed grasps** (the gripper closes on nothing: a failed demo) and recovered re-grasps, joints pinned at limits, **action-to-state lag** (the dataset's typical delay between command and measured state, and episodes whose delay is far off it) |
 | **Sensors** | joints whose reading **stands still** while the robot moves on, never changes at all, **drops to 0** or **jumps** in one frame; old readings written again; angles that jump by a full turn; a "measured" state that is really a **copy of the command**; stored speeds that don't match the motion |
 | **Calibration** | one joint **turned around**, **shifted** or **swapped** with another against its command, one recording in **degrees among radians** or from another robot |
-| **Robot limits** (`--robot`) | position, speed and effort limits, units, joint names and frame rate, against a small JSON file or a URDF (see [Robot limits](#robot-limits)) |
+| **Robot limits** (`--robot`) | position, speed and effort limits, units, joint names and frame rate, against a known arm (Franka, UR), a small JSON file or a URDF (see [Robot limits](#robot-limits)) |
 | **Episodes** | false starts, truncated and runaway episodes, metadata/data length mismatches, near-duplicate episodes, missing or unknown tasks |
 | **Video** (`--videos`) | missing or unreadable files, **frames missing mid-episode** (gaps in the frame timestamps of every file, read without decoding), duplicate or out-of-order frame timestamps, video/action length mismatches, black, blown-out, blank, and frozen camera feeds, **frozen stretches mid-episode** (the image stops changing for a second or more while the joints that camera sees keep moving), fps and resolution mismatches in every file, **action/video sync** (each camera's typical delay behind the commanded motion, and episodes whose video is shifted in time against the actions) |
 | **Columns** | split action and state columns (`action.left_arm` + `action.right_arm`) are found and joined; grippers can be named when the dimension names don't say "gripper" (see [Choosing columns](#choosing-columns)) |
@@ -132,7 +133,76 @@ pip install "robolint[all] @ git+https://github.com/maxmccutcheon59/robolint"
 
 Install options: `robolint` (local datasets), `robolint[hub]` (Hub downloads), `robolint[video]` (camera checks), `robolint[ros2]` (ROS 2 bags), `robolint[all]`.
 
+## Using it as a team
+
+robolint is made to run by itself, at the robot and on every change to a dataset.
+
+### At the robot: `robolint watch`
+
+```bash
+robolint watch ./bags --robot fr3        # or the folder of a LeRobot dataset that is being recorded
+```
+
+```text
+KEEP          take_0041
+RECORD AGAIN  take_0042  ~10 frames dropped across 1 timestamp gaps (largest 367 ms at 30 fps)
+```
+
+Every new recording gets a verdict as soon as its file is finished: **KEEP**, **LOOK** (a warning) or
+**RECORD AGAIN** (an error, with a beep), while the scene is still set up. Each ROS 2 bag is compared with the last
+dozen good ones, and robolint says so when an earlier recording only now turns out to be bad. `--log FILE` also
+appends every verdict to a JSON Lines file. It only reads: nothing is sent to the robot.
+
+### On every change: GitHub Actions
+
+```yaml
+- uses: maxmccutcheon59/robolint@v0.3.0
+  with:
+    dataset: your-org/your-dataset     # or a folder in the repository
+    baseline: robolint-baseline.json   # optional: only new errors stop the run
+    args: --videos
+```
+
+The problems appear on the run's page. On other build servers, use `--junit report.xml`, which GitLab, Jenkins and
+most others show as test results, one test for each episode.
+
+### Only new problems: `--baseline`
+
+```bash
+robolint check your-org/your-dataset --json robolint-baseline.json                       # once
+robolint check your-org/your-dataset --baseline robolint-baseline.json --fail-on-new     # from then on
+```
+
+A dataset with old problems does not block new work. The report says what is new and what is gone. Episodes are
+compared by their number, so make a new baseline after removing or reordering episodes.
+
+### One set of rules: `robolint.toml`
+
+`robolint check` and `robolint watch` read this file from the folder they are started in, or the one given with
+`--config`. What is typed on the command line wins. A file with this name inside a dataset is never read, so data cannot
+excuse itself.
+
+```toml
+robot = "fr3"            # a known arm, or a file next to this one
+videos = true
+fail_under = 85
+fail_on_error = true
+
+[weights]
+IDLE_PADDING = 0         # as with --weight
+
+[[accept]]               # something the team has looked at and lives with
+code = "EPISODE_LONG"
+episodes = [12, 40]      # leave out for the whole dataset
+reason = "long on purpose: two tasks in one take"
+```
+
+Accepted findings do not count in the score, but every report still lists them with their reason.
+
 ## Robot limits
+
+The limits of these arms are built in: `--robot fr3`, `panda` (also `franka` and `droid`), `ur3e`, `ur5e` and `ur10e`, taken from the
+makers' own robot descriptions. For any other robot, give a file.
 
 robolint does not guess what your robot can do. Tell it with `--robot`, and every recording is held against
 it: position, speed and effort limits, units, joint names and the frame rate. A small JSON file is enough:

@@ -319,3 +319,13 @@ def test_hand_positions_are_not_judged_as_joint_angles(tmp_path):
     r = lint(_franka(tmp_path / "ds", hand), robot="fr3")
     assert [f.episode for f in r.findings if f.code == "ROBOT_MISMATCH" and "do not look like" in f.message] == [None]
     assert not [f for f in r.findings if f.code in ("POSITION_LIMIT", "SPEED_LIMIT")]
+
+
+def test_the_readme_example_is_valid(tmp_path):
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    toml = re.search(r"```toml\n(.*?)```", text, re.S)[1]
+    (tmp_path / "team.toml").write_text(toml)
+    s = load(tmp_path / "team.toml")
+    assert s.get("robot") == "fr3" and s.accept[0].episodes == {12, 40}
