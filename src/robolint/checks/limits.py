@@ -48,11 +48,23 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
         return
     if not names:
         names = [f"{STATE}[{i}]" for i in range(width)]
-    lo, hi, eps = _extremes(ds, width)
+    lows, highs, eps = _extremes(ds, width)
     if not eps:
         return
+    lo, hi = lows.min(axis=0), highs.max(axis=0)
     if not robot.unit_known:
         pairs = _to_recorded_unit(pairs, lo, hi)
+    if robot.arm and (out := _not_this_arm(pairs, lows, highs)):
+        far = [names[i] for i in out]
+        yield Finding(
+            "ROBOT_MISMATCH",
+            W,
+            f"these do not look like the joint angles of a {robot.source}: {_list(far)} {'goes' if len(far) == 1 else 'go'} "
+            "far past the arm's limits in most recordings. The columns may hold the position of the hand, or another arm. "
+            "Its limits were not judged",
+            details={"joints": far},
+        )
+        return
     bare = [names[i] for j, i in pairs if j.lower is None and j.upper is None and j.max_speed is None]
     rest = sorted(set(range(width)) - {i for _, i in pairs})
     if bare or rest:
@@ -72,6 +84,24 @@ def check(ds: Dataset, cfg: Config) -> Iterator[Finding]:
             yield from _positions(ds, pos, pairs, names, fps or 30.0)
             yield from _speeds(ds, pos, pairs, names, fps)
     yield from _efforts(ds, eps, pairs, names)
+
+
+def _not_this_arm(pairs: list[tuple[Joint, int]], lo: np.ndarray, hi: np.ndarray) -> list[int]:
+    """The dimensions that go far past the limits of an arm robolint knows by name, when that happens in most
+    recordings. An arm cannot do that, so the columns hold something else."""
+    if len(lo) < 2:
+        return []
+    out, any_far = [], np.zeros(len(lo), bool)
+    for j, i in pairs:
+        if j.lower is None or j.upper is None:
+            continue
+        room = 0.05 * (j.upper - j.lower)
+        with np.errstate(invalid="ignore"):
+            far = (hi[:, i] > j.upper + room) | (lo[:, i] < j.lower - room)
+        any_far |= far
+        if far.mean() >= 0.5:
+            out.append(i)
+    return out if any_far.mean() >= 0.8 else []
 
 
 def _rates(ds: Dataset, want: float) -> Iterator[Finding]:
@@ -131,16 +161,18 @@ def _state(ds: Dataset, pos: int, width: int) -> np.ndarray | None:
 
 
 def _extremes(ds: Dataset, width: int) -> tuple[np.ndarray, np.ndarray, list[int]]:
-    lo, hi, eps = np.full(width, np.inf), np.full(width, -np.inf), []
+    """The lowest and highest value of every dimension, one row for each recording, and which recordings those are."""
+    lo, hi, eps = [], [], []
     for pos in range(len(ds.episodes)):
         s = _state(ds, pos, width)
         if s is None:
             continue
         s = s[np.all(np.isfinite(s), axis=1)]
         if len(s):
-            lo, hi = np.minimum(lo, s.min(axis=0)), np.maximum(hi, s.max(axis=0))
+            lo.append(s.min(axis=0))
+            hi.append(s.max(axis=0))
             eps.append(pos)
-    return lo, hi, eps
+    return np.array(lo), np.array(hi), eps
 
 
 def _to_recorded_unit(pairs, lo, hi):

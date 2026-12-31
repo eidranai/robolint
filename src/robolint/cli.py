@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import __version__, ros2
+from . import __version__, ci, compare, ros2, settings
 from .api import lint
 from .audit_report import write_audit_report
 from .badge import write_badge
@@ -17,9 +17,17 @@ from .export import export_clean
 from .findings import ScoreWeights, Severity
 from .report import audit_markdown, write_exclude, write_html, write_json, write_text
 from .robot import load_robot
+from .watch import Watcher
+from .watch import run as watch_run
 
 
 def _common(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help="team settings (default: robolint.toml in the current folder, if there is one)",
+    )
     p.add_argument("--videos", action="store_true", help="also check camera streams (downloads videos; needs PyAV)")
     p.add_argument("--revision", help="Hub revision (branch, tag, or commit)")
     p.add_argument("--cache-dir", help="where to cache Hub downloads")
@@ -39,9 +47,9 @@ def _common(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument(
         "--robot",
-        type=Path,
-        metavar="FILE",
-        help="what the robot can do: a JSON file with joint names, units and limits, or a URDF. Position, speed and "
+        metavar="ARM|FILE",
+        help="what the robot can do: a known arm (fr3, panda, ur3e, ur5e, ur10e), a JSON file with joint names, "
+        "units and limits, or a URDF. Position, speed and "
         'effort limits, units and the frame rate are checked against it (see README, "Robot limits")',
     )
     r = p.add_argument_group("ROS 2 bags (an .mcap file, or a folder of bags, one per episode)")
@@ -81,7 +89,7 @@ def _dim(v: str) -> str | int:
     return int(v) if v.lstrip("-").isdigit() else v
 
 
-def _weights(items: list[str] | None) -> ScoreWeights:
+def _overrides(items: list[str] | None) -> dict[str, float]:
     overrides: dict[str, float] = {}
     for item in items or ():
         key, sep, value = item.partition("=")
@@ -91,17 +99,28 @@ def _weights(items: list[str] | None) -> ScoreWeights:
             raise ValueError(f"--weight expects KEY=W with a number W, got {item!r}") from None
         if not sep:
             raise ValueError(f"--weight expects KEY=W, got {item!r}")
-    return ScoreWeights().with_overrides(overrides)
+    return overrides
 
 
 def _config(args: argparse.Namespace) -> Config:
+    """The checks' configuration: robolint.toml first, then whatever the command line says instead."""
+    s = settings.load(args.config)
+    if s.path:
+        print(f"robolint: settings from {s.path}", file=sys.stderr)
+    args.videos = args.videos or s.get("videos", False)
+    if hasattr(args, "fail_under"):
+        args.fail_under = s.get("fail_under") if args.fail_under is None else args.fail_under
+        args.fail_on_error = args.fail_on_error or s.get("fail_on_error", False)
+    robot = args.robot or s.get("robot")
+    dims = lambda given, key: tuple(_dim(str(v)) for v in given or s.get(key, ()))  # noqa: E731
     return Config(
-        robot=load_robot(args.robot) if args.robot else None,
-        score_weights=_weights(args.weight),
-        action_keys=tuple(args.action_key or ()),
-        state_keys=tuple(args.state_key or ()),
-        gripper_dims=tuple(_dim(v) for v in args.gripper or ()),
-        state_gripper_dims=tuple(_dim(v) for v in args.state_gripper or ()),
+        robot=load_robot(robot) if robot else None,
+        score_weights=ScoreWeights().with_overrides(s.get("weights", {})).with_overrides(_overrides(args.weight)),
+        action_keys=tuple(args.action_key or s.get("action_keys", ())),
+        state_keys=tuple(args.state_key or s.get("state_keys", ())),
+        gripper_dims=dims(args.gripper, "grippers"),
+        state_gripper_dims=dims(args.state_gripper, "state_grippers"),
+        accept=s.accept,
     )
 
 
@@ -165,7 +184,32 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="exit 1 if any episode or the dataset has an error-level finding (for CI)",
     )
+    c.add_argument(
+        "--baseline",
+        type=Path,
+        metavar="REPORT",
+        help="an earlier --json report to compare with: says what is new and what is gone",
+    )
+    c.add_argument(
+        "--fail-on-new",
+        action="store_true",
+        help="with --baseline, exit 1 only if there is an error-level finding the earlier report did not have",
+    )
+    c.add_argument(
+        "--junit", type=Path, metavar="FILE", help="write JUnit XML (one test per episode) for build servers"
+    )
+    c.add_argument("--github", action="store_true", help="on GitHub Actions: notes on the run and a summary page")
     c.add_argument("--no-color", action="store_true")
+
+    w = sub.add_parser(
+        "watch", help="check each recording the moment it is saved: keep it, look at it, or record it again"
+    )
+    w.add_argument("folder", type=Path, help="where recordings land: a folder of ROS 2 bags, or a LeRobot dataset")
+    _common(w)
+    w.add_argument("--all", action="store_true", help="also judge the recordings that are already there")
+    w.add_argument("--every", type=float, default=1.0, metavar="SECONDS", help="how often to look (default 1)")
+    w.add_argument("--log", type=Path, metavar="FILE", help="also append every verdict to a JSON Lines file")
+    w.add_argument("--quiet", action="store_true", help="no beep when a recording has to be done again")
 
     v = sub.add_parser("convert", help="convert ROS 2 bags (.mcap) to a LeRobot v3 dataset")
     v.add_argument("source", help="an .mcap file or a folder of bags, one per episode")
@@ -183,7 +227,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _place(ep: int | None) -> str:
+    return "dataset" if ep is None else f"episode {ep}"
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
+    if args.fail_on_new and not args.baseline:
+        print("robolint: --fail-on-new needs --baseline, the earlier report to compare with", file=sys.stderr)
+        return 2
     try:
         cfg = _config(args)
     except (ValueError, DatasetError) as e:
@@ -209,6 +260,19 @@ def _cmd_check(args: argparse.Namespace) -> int:
         print(f"robolint: {e}", file=sys.stderr)
         return 2
     write_text(result, color=False if args.no_color else None)
+    change = None
+    if args.baseline:
+        try:
+            change = compare.since(result, args.baseline)
+        except DatasetError as e:
+            print(f"robolint: {e}", file=sys.stderr)
+            return 2
+        was = "" if change.score_before is None else f" (score {change.score_before:.1f} before)"
+        print(f"\n  Since {args.baseline}{was}: {len(change.new)} new, {len(change.gone)} gone")
+        for f in change.new[:15]:
+            print(f"  new   {_place(f.episode):<13} {f.weighs.label:<8} {f.code}: {f.message}")
+        for ep, code in change.gone[:15]:
+            print(f"  gone  {_place(ep):<13} {code}")
     level = Severity.ERROR if args.exclude_level == "error" else Severity.WARNING
     if "ros2" in result.extra:
         r = result.extra["ros2"]
@@ -257,6 +321,13 @@ def _cmd_check(args: argparse.Namespace) -> int:
             + (f", {summary.trimmed_frames:,} idle frames trimmed" if args.trim_idle else "")
             + ")"
         )
+    if args.junit:
+        ci.write_junit(result, args.junit)
+        print(f"  JUnit report: {args.junit}")
+    if args.github:
+        ci.to_github(result, change)
+    if args.fail_on_new and change is not None and change.new_errors():
+        return 1
     if args.fail_under is not None and result.scores.dataset_score < args.fail_under:
         return 1
     if args.fail_on_error and (
@@ -279,6 +350,28 @@ def idle_trims(result, drop: set[int], margin_s: float = 0.25) -> dict[int, tupl
         if lead + tail:
             out[f.episode] = (lead, tail)
     return out
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    try:
+        w = Watcher(
+            args.folder,
+            _config(args),
+            include_old=args.all,
+            videos=args.videos,
+            cache_mb=args.cache_mb,
+            state_topic=args.state_topic,
+            action_topic=args.action_topic,
+        )
+    except (ValueError, DatasetError) as e:
+        print(f"robolint watch: {e}", file=sys.stderr)
+        return 2
+    print(f"Watching {args.folder}. Record as usual; stop with Ctrl+C.", flush=True)
+    n = watch_run(
+        w, every=max(0.1, args.every), log=args.log, bell=not args.quiet, say=lambda line: print(line, flush=True)
+    )
+    print(f"\n{n['KEEP']} to keep, {n['LOOK']} to look at, {n['RECORD AGAIN']} to record again")
+    return 0
 
 
 def _cmd_convert(args: argparse.Namespace) -> int:
@@ -361,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "check":
         return _cmd_check(args)
+    if args.command == "watch":
+        return _cmd_watch(args)
     if args.command == "convert":
         return _cmd_convert(args)
     return _cmd_audit(args)

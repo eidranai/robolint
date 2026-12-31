@@ -1,0 +1,54 @@
+name: robolint
+description: Check a robot learning dataset (LeRobot or ROS 2 bags) and stop the run when it has problems.
+author: Max McCutcheon, Eidran
+branding: { icon: check-circle, color: gray-dark }
+inputs:
+  dataset:
+    description: A folder in the repository, or a Hugging Face Hub dataset such as lerobot/pusht
+    required: true
+  config:
+    description: Team settings file (default robolint.toml in the working folder, if there is one)
+    default: ""
+  baseline:
+    description: An earlier robolint JSON report. Then only new errors stop the run
+    default: ""
+  args:
+    description: More options for "robolint check", such as "--videos --fail-under 85"
+    default: ""
+  version:
+    description: What to install - a release such as 0.3.0, or "action" for the version this action came with
+    default: action
+outputs:
+  report:
+    description: Where the JSON report is
+    value: ${{ steps.check.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: { python-version: "3.12" }
+    - name: Install robolint
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        HERE: ${{ github.action_path }}
+      run: |
+        if [ "$VERSION" = action ]; then pip install --quiet "robolint[all] @ file://$HERE"
+        else pip install --quiet "robolint[all]==$VERSION"; fi
+    - name: Check the dataset
+      id: check
+      shell: bash
+      env:
+        DATASET: ${{ inputs.dataset }}
+        CONFIG: ${{ inputs.config }}
+        BASELINE: ${{ inputs.baseline }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        set -f
+        report="$RUNNER_TEMP/robolint.json"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        opts=(--github --no-color --json "$report")
+        [ -n "$CONFIG" ] && opts+=(--config "$CONFIG")
+        if [ -n "$BASELINE" ]; then opts+=(--baseline "$BASELINE" --fail-on-new); else opts+=(--fail-on-error); fi
+        # shellcheck disable=SC2086 -- ARGS holds several options
+        robolint check "$DATASET" "${opts[@]}" $ARGS

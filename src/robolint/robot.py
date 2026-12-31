@@ -77,6 +77,7 @@ class Robot:
     source: str = ""
     unit_known: bool = True  # False: the limits' unit is known but the recording's is not (URDF)
     problems: tuple[str, ...] = field(default=())
+    arm: bool = False  # one of the arms robolint knows: joints count from the base, and a hand may follow them
 
     def match(self, names: list[str], width: int) -> list[int | None]:
         """For each joint, the state dimension it describes: by name, or by position when no name
@@ -96,7 +97,21 @@ class Robot:
             at = [int(m[1]) for m in nums if m]
             if len(set(at)) == len(at) and max(at, default=0) < width:
                 return list(at)
+        if self.arm:
+            return self._along_the_arm(plain, width)
         return list(range(width)) if len(self.joints) == width else out
+
+    def _along_the_arm(self, plain: list[str], width: int) -> list[int | None]:
+        """Recordings call the same joints fr3_joint1, joint_0, J1 or nothing at all: go by the numbers in the names,
+        counted from 0 or 1, and by position only when the names say nothing."""
+        n, none = len(self.joints), [None] * len(self.joints)
+        nums = [re.search(r"(?:^|_)(?:joint|j|q|motor|axis)_?(\d+)$", p) for p in plain]
+        at = {int(m[1]): i for i, m in enumerate(nums) if m}
+        if len(at) == sum(m is not None for m in nums):  # two arms would give every number twice
+            for first in (1, 0):
+                if all(first + k in at for k in range(n)) and (first == 0 or 0 not in at):
+                    return [at[first + k] for k in range(n)]
+        return list(range(n)) if not plain and width in (n, n + 1) else list(none)
 
 
 def plain_name(name: str) -> str:
@@ -196,10 +211,14 @@ def _attr(el: ET.Element | None, key: str) -> float | None:
 
 
 def load_robot(path: str | Path) -> Robot:
-    """Read robot facts from a JSON file (see the module text) or a URDF."""
+    """Robot facts from a JSON file (see the module text), a URDF, or the name of a known arm such as "fr3"."""
     p = Path(path).expanduser()
     if not p.is_file():
-        raise DatasetError(f"robot file {path} does not exist")
+        from .arms import ARMS, known
+
+        if arm := known(str(path)):
+            return arm
+        raise DatasetError(f"robot file {path} does not exist (arms known by name: {', '.join(sorted(ARMS))})")
     if p.stat().st_size > MAX_BYTES:
         raise DatasetError(f"robot file {path} is larger than {MAX_BYTES // 1_000_000} MB")
     text = p.read_text(encoding="utf-8-sig", errors="replace")

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from ..dataset import Dataset
 from ..findings import Finding, ScoreWeights
 from ..robot import Robot
+from ..settings import Accept
 
 
 @dataclass
@@ -18,6 +19,7 @@ class Config:
     gripper_dims: tuple[str | int, ...] = ()  # action dims that are grippers, by name or index
     state_gripper_dims: tuple[str | int, ...] = ()  # state dims that are grippers (default: as above)
     robot: Robot | None = None  # joint names, units and limits (--robot); without it no limit is judged
+    accept: tuple[Accept, ...] = ()  # findings the team has looked at and lives with (robolint.toml)
     # Timing
     gap_factor: float = 1.5  # dt above this many frame periods counts as dropped frames
     jitter_ratio: float = 0.10  # std(dt) / period above this is jittery
